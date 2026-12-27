@@ -1,0 +1,646 @@
+use super::*;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum SymbolKind {
+    Constant,
+    Label,
+    Operand,
+    Assigned,
+}
+
+/// Only the scope allocator can change the set of valid indices.
+pub(super) struct Scopes {
+    entries: Vec<Scope>,
+}
+
+impl Default for Scopes {
+    fn default() -> Self {
+        let mut root = Scope::new(None, false);
+        populate_builtin_constants(&mut root);
+        Self {
+            entries: vec![root],
+        }
+    }
+}
+
+impl Scopes {
+    pub(super) fn get(&self, id: ScopeId) -> Option<&Scope> {
+        self.entries.get(id.0)
+    }
+}
+
+impl std::ops::Index<ScopeId> for Scopes {
+    type Output = Scope;
+    fn index(&self, id: ScopeId) -> &Scope {
+        &self.entries[id.0]
+    }
+}
+
+impl std::ops::IndexMut<ScopeId> for Scopes {
+    fn index_mut(&mut self, id: ScopeId) -> &mut Scope {
+        &mut self.entries[id.0]
+    }
+}
+
+impl<'a> ExecCtx<'a> {
+    fn push_scope(&mut self, parent: ScopeId) -> ScopeId {
+        if self.names.scopes.entries.len() >= MAX_SCOPES {
+            self.fatal(format!("More than {MAX_SCOPES} label scopes"));
+        }
+        self.names.push(parent, self.pass.number)
+    }
+
+    /// Get or create the scope `owner.name`, resolving outer names through `parent`.
+    pub(super) fn named_scope(&mut self, owner: ScopeId, name: &str, parent: ScopeId) -> ScopeId {
+        if let Some(&id) = self.names.scopes[owner].children.get(name) {
+            self.names.scopes[id].parent = Some(parent);
+            self.names.scopes[id].last_pass = self.pass.number;
+            return id;
+        }
+        let depth = self.names.scopes[owner].named_depth + 1;
+        if depth > MAX_NAMED_DEPTH {
+            self.fatal(format!(
+                "Named scopes are nested more than {MAX_NAMED_DEPTH} deep"
+            ));
+        }
+        let id = self.push_scope(parent);
+        self.names.scopes[id].named_depth = depth;
+        self.names.scopes[owner]
+            .children
+            .insert(name.to_string(), id);
+        if self.names.transient_base.is_some_and(|base| owner.0 < base) {
+            self.names.transient_links.push((owner, name.to_string()));
+        }
+        id
+    }
+
+    pub(super) fn in_scope(&mut self, scope: ScopeId, run: impl FnOnce(&mut Self)) {
+        let saved = std::mem::replace(&mut self.names.current_scope, scope);
+        run(self);
+        self.names.current_scope = saved;
+    }
+
+    /// Run inside an anonymous scope. It is kept for the next pass only when something was
+    /// defined in it, so a long loop does not leave a million empty scopes behind.
+    pub(super) fn in_anon_scope(
+        &mut self,
+        parent: ScopeId,
+        transparent: bool,
+        run: impl FnOnce(&mut Self),
+    ) {
+        let mut key = None;
+        let mut existing = None;
+        if self.names.transient_base.is_none() {
+            self.pass.anon_scope_seq += 1;
+            key = Some((parent, self.pass.anon_scope_seq));
+            existing = self
+                .names
+                .anon_scopes
+                .get(&(parent, self.pass.anon_scope_seq))
+                .copied();
+        }
+        let id = existing.unwrap_or_else(|| self.push_scope(parent));
+        self.names.scopes[id].last_pass = self.pass.number;
+        self.names.scopes[id].is_transparent = transparent;
+        let named_depth = self.names.scopes[parent].named_depth;
+        self.names.scopes[id].named_depth = named_depth;
+        let first_label = self.pass.multilabels.len();
+        self.in_scope(id, run);
+
+        let scope = &self.names.scopes[id];
+        let in_use = scope.is_pinned
+            || (!scope.is_transient
+                && !(scope.symbols.is_empty()
+                    && scope.children.is_empty()
+                    && scope.defs.is_none()))
+            || self
+                .pass
+                .multilabels
+                .get(first_label..)
+                .is_some_and(|new| new.iter().any(|l| l.scope == id));
+        if !in_use && existing.is_none() && id.0 + 1 == self.names.scopes.entries.len() {
+            self.names.scopes.entries.pop();
+            return;
+        }
+        if !self.names.scopes[id].is_pinned {
+            self.names.scopes[id].vars = HashMap::new();
+        }
+        if let (Some(key), None) = (key, existing) {
+            self.names.anon_scopes.insert(key, id);
+        }
+    }
+
+    /// Run in a scope that is thrown away afterwards together with everything created inside it.
+    pub(super) fn in_transient_scope<R>(
+        &mut self,
+        parent: ScopeId,
+        run: impl FnOnce(&mut Self, ScopeId) -> R,
+    ) -> R {
+        let base = self.names.scopes.entries.len();
+        let saved_base = self.names.transient_base.replace(base);
+        let saved_links = self.names.transient_links.len();
+        let saved_labels = self.pass.multilabels.len();
+        let saved_scope = self.names.current_scope;
+        let frame = self.push_scope(parent);
+        self.names.current_scope = frame;
+        let result = run(self, frame);
+        self.names.current_scope = saved_scope;
+        for (owner, name) in self.names.transient_links.split_off(saved_links) {
+            self.names.scopes[owner].children.remove(&name);
+        }
+        self.pass.multilabels.truncate(saved_labels);
+        self.names.scopes.entries.truncate(base);
+        self.names.transient_base = saved_base;
+        result
+    }
+
+    /// Walk up past transparent control-flow scopes (`.for`, `.while`, `.if { ... }`)
+    /// to find the owning scope for multi-label (`!label:` / `!label+` / `!label-`) resolution.
+    pub(super) fn multilabel_owner_scope(&self, mut scope_id: ScopeId) -> ScopeId {
+        while self.names.scopes[scope_id].is_transparent {
+            if let Some(p) = self.names.scopes[scope_id].parent {
+                scope_id = p;
+            } else {
+                break;
+            }
+        }
+        scope_id
+    }
+
+    /// Whether something defined in `defined_pass` is visible now: built in, already defined in
+    /// this pass, or defined in the previous one (a forward reference). Anything older belongs
+    /// to a branch that is no longer taken.
+    fn is_live(&self, defined_pass: usize) -> bool {
+        defined_pass == 0 || defined_pass + 1 >= self.pass.number
+    }
+
+    fn is_declared_in(&self, scope_id: ScopeId, name: &str) -> bool {
+        let scope = &self.names.scopes[scope_id];
+        scope.vars.contains_key(name)
+            || scope
+                .symbols
+                .get(name)
+                .is_some_and(|s| s.defined_pass == self.pass.number && self.pass.number > 0)
+    }
+
+    pub(super) fn define_label(&mut self, (name, root): (&str, bool), span: &SourceSpan) {
+        let pc = self.memory.logical_pc();
+        self.define_symbol((name, root), Value::int(pc), SymbolKind::Label, false, span);
+    }
+
+    pub(super) fn define_symbol(
+        &mut self,
+        (name, root): (&str, bool),
+        value: Value,
+        kind: SymbolKind,
+        forward: bool,
+        span: &SourceSpan,
+    ) {
+        let scope_id = if root {
+            ScopeId::ROOT
+        } else {
+            self.names.current_scope
+        };
+        if value.is_unresolved() {
+            self.pass.convergence.unresolved += 1;
+            return;
+        }
+        if self.is_declared_in(scope_id, name) {
+            self.error_code(
+                DiagnosticCode::DuplicateSymbol,
+                format!("The symbol '{name}' is already defined"),
+                span,
+            );
+            return;
+        }
+        if !self.names.scopes[scope_id].is_transient {
+            self.charge(name.len() + std::mem::size_of::<Symbol>());
+        }
+        let is_const = kind == SymbolKind::Constant;
+        if self.pass.phase == Phase::Emit
+            && !self.pass.expects_error
+            && !self.names.scopes[scope_id].is_transient
+        {
+            if let Some(listing) = self.lines.listing.as_mut() {
+                listing
+                    .pending
+                    .entry(scope_id)
+                    .or_default()
+                    .insert(name.to_string(), span.clone());
+            }
+        }
+        if self.debug_dump
+            && self.pass.phase == Phase::Emit
+            && !is_const
+            && !self.pass.expects_error
+        {
+            if let Some(addr) = value.as_i64() {
+                self.record_label(name, addr, span, kind, root);
+            }
+        }
+        let forward = forward && !value.is_container();
+        let symbol = Symbol {
+            pass_stable: value.pass_stable(),
+            zero_page: !is_const && self.pass.zp_depth == Some(self.pass.call_sites.len()),
+            value,
+            is_const,
+            forward,
+            defined_pass: self.pass.number,
+        };
+        let symbols = &mut self.names.scopes[scope_id].symbols;
+        let old = match symbols.get_mut(name) {
+            Some(slot) => Some(std::mem::replace(slot, symbol)),
+            None => symbols.insert(name.to_string(), symbol),
+        };
+        if let Some(built_in) = old.as_ref().filter(|s| s.defined_pass == 0) {
+            self.names
+                .shadowed_symbols
+                .push((name.to_string(), built_in.value.clone()));
+        }
+        if self.names.scopes[scope_id].is_transient {
+            return;
+        }
+        self.pass.convergence.defined_count += 1;
+        match old {
+            Some(old) if old.defined_pass > 0 && old.defined_pass + 1 == self.pass.number => {
+                if old.value.is_container() {
+                    self.pass
+                        .convergence
+                        .container_checks
+                        .push(context::ContainerCheck {
+                            scope: scope_id,
+                            name: name.to_string(),
+                            old: old.value,
+                            span: span.clone(),
+                        });
+                } else if old.forward != forward {
+                    self.mark_changed(name, span);
+                } else {
+                    let change = old
+                        .value
+                        .change_from(&self.names.scopes[scope_id].symbols[name].value);
+                    self.record_change(change, name, span);
+                }
+            }
+            _ => self.mark_changed(name, span),
+        }
+    }
+
+    pub(super) fn declare_var(
+        &mut self,
+        scope_id: ScopeId,
+        name: &str,
+        var: Variable,
+        span: &SourceSpan,
+    ) {
+        if self.is_declared_in(scope_id, name) {
+            self.error_code(
+                DiagnosticCode::DuplicateSymbol,
+                format!("The symbol '{name}' is already defined"),
+                span,
+            );
+            return;
+        }
+        self.names.scopes[scope_id]
+            .vars
+            .insert(name.to_string(), var);
+    }
+
+    pub(super) fn define_routine(
+        &mut self,
+        kind: RoutineKind,
+        (name, root): (&str, bool),
+        params: &Rc<Vec<String>>,
+        body: &Rc<Vec<Stmt>>,
+        span: &SourceSpan,
+    ) {
+        let target = if root {
+            ScopeId::ROOT
+        } else {
+            self.names.current_scope
+        };
+        if target != self.names.current_scope {
+            if self.names.transient_base.is_some() {
+                self.error_code(
+                    DiagnosticCode::InvalidAssignment,
+                    format!("Cannot define '@{name}' inside a function"),
+                    span,
+                );
+                return;
+            }
+            // The body can use the variables of all scopes around it
+            let mut around = Some(self.names.current_scope);
+            while let Some(id) = around {
+                self.names.scopes[id].is_pinned = true;
+                around = self.names.scopes[id].parent;
+            }
+        }
+        let pass = self.pass.number;
+        let table = self.names.scopes[target]
+            .defs
+            .get_or_insert_with(Default::default)
+            .table_mut(kind);
+        let known = table.entry(name.to_string()).or_default();
+        let previous = known
+            .iter()
+            .position(|r| kind.conflicts(r, params))
+            .map(|i| known.remove(i));
+        if let Some(previous) = previous
+            .clone()
+            .filter(|r| r.defined_pass == pass && pass > 0)
+        {
+            known.push(previous);
+            self.error_code(
+                DiagnosticCode::DuplicateSymbol,
+                format!("The {} '{name}' is already defined", kind.describe()),
+                span,
+            );
+            return;
+        }
+        known.push(Rc::new(Routine {
+            params: params.clone(),
+            body: body.clone(),
+            def_scope: self.names.current_scope,
+            defined_pass: pass,
+        }));
+        if let Some(built_in) = previous.clone().filter(|r| r.defined_pass == 0 && pass > 0) {
+            self.names
+                .shadowed_routines
+                .push((kind, name.to_string(), built_in));
+        }
+        if !self.names.scopes[target].is_transient {
+            self.pass.convergence.defined_count += 1;
+            let is_same = |r: Rc<Routine>| {
+                r.defined_pass > 0
+                    && r.defined_pass + 1 == pass
+                    && r.def_scope == self.names.current_scope
+                    && Rc::ptr_eq(&r.body, body)
+            };
+            if !previous.is_some_and(is_same) {
+                self.mark_changed(name, span);
+            }
+        }
+    }
+
+    pub(super) fn define_struct(
+        &mut self,
+        name: &str,
+        fields: &Rc<Vec<String>>,
+        span: &SourceSpan,
+    ) {
+        let pass = self.pass.number;
+        let scope = &mut self.names.scopes[self.names.current_scope];
+        let is_transient = scope.is_transient;
+        let old = scope
+            .defs
+            .get_or_insert_with(Default::default)
+            .structs
+            .insert(
+                name.to_string(),
+                StructType {
+                    fields: fields.clone(),
+                    defined_pass: pass,
+                },
+            )
+            .map(|s| (s.defined_pass, Rc::ptr_eq(&s.fields, fields)));
+        if old.is_some_and(|(defined, _)| defined == pass) {
+            self.error_code(
+                DiagnosticCode::DuplicateSymbol,
+                format!("The struct '{name}' is already defined"),
+                span,
+            );
+        } else if !is_transient {
+            self.pass.convergence.defined_count += 1;
+            if old.is_none_or(|(defined, is_same)| defined + 1 != pass || !is_same) {
+                self.mark_changed(name, span);
+            }
+        }
+    }
+
+    /// The enclosing scopes to search for a name, innermost first.
+    pub(super) fn scope_chain(
+        &self,
+        root_only: bool,
+    ) -> impl Iterator<Item = ScopeId> + use<'_, 'a> {
+        let start = if root_only {
+            ScopeId::ROOT
+        } else {
+            self.names.current_scope
+        };
+        std::iter::successors(Some(start), move |&id| self.names.scopes[id].parent)
+    }
+
+    /// Look up a variable, label or named scope directly inside `scope_id`.
+    pub(super) fn scope_member(&mut self, scope_id: ScopeId, name: &str) -> Option<Value> {
+        let scope = self.names.scopes.get(scope_id)?;
+        let (value, forward, stable) = if let Some(var) = scope.vars.get(name) {
+            (var.value.clone(), var.forward, var.pass_stable)
+        } else if let Some(symbol) = scope
+            .symbols
+            .get(name)
+            .filter(|s| self.is_live(s.defined_pass))
+        {
+            let later = symbol.defined_pass > 0 && symbol.defined_pass != self.pass.number;
+            if self.strict_kickass && later && symbol.is_const {
+                return None;
+            }
+            self.pass.forward_zp |= later && symbol.zero_page;
+            (
+                symbol.value.clone(),
+                symbol.forward || later,
+                symbol.pass_stable,
+            )
+        } else {
+            (
+                self.scope_ref(self.live_child(scope_id, name)?),
+                false,
+                true,
+            )
+        };
+        if self.strict_kickass {
+            self.pass.dependencies.read(name, stable, forward);
+        }
+        self.pass.forward |= forward;
+        Some(value)
+    }
+
+    pub(super) fn scope_ref(&self, id: ScopeId) -> Value {
+        Value::ScopeRef(id.0, self.names.scopes[id].serial)
+    }
+
+    pub(super) fn live_child(&self, scope_id: ScopeId, name: &str) -> Option<ScopeId> {
+        let id = *self.names.scopes.get(scope_id)?.children.get(name)?;
+        self.is_live(self.names.scopes.get(id)?.last_pass)
+            .then_some(id)
+    }
+
+    pub(super) fn lookup_value(&mut self, name: &str, root_only: bool) -> Option<Value> {
+        let owner = self.scope_chain(root_only).find(|&id| {
+            let scope = &self.names.scopes[id];
+            scope.vars.contains_key(name)
+                || scope
+                    .symbols
+                    .get(name)
+                    .is_some_and(|s| self.is_live(s.defined_pass))
+                || self.live_child(id, name).is_some()
+        })?;
+        self.scope_member(owner, name)
+    }
+
+    /// The scope whose variable `name` an assignment would change.
+    pub(super) fn assignable_scope(
+        &mut self,
+        name: &str,
+        root: bool,
+        span: &SourceSpan,
+    ) -> Option<ScopeId> {
+        let owner = self.scope_chain(root).find(|&id| {
+            let scope = &self.names.scopes[id];
+            scope.vars.contains_key(name)
+                || scope
+                    .symbols
+                    .get(name)
+                    .is_some_and(|s| self.is_live(s.defined_pass))
+        });
+        match owner {
+            Some(id) if self.names.scopes[id].vars.contains_key(name) => Some(id),
+            Some(_) => {
+                self.error_code(
+                    DiagnosticCode::InvalidAssignment,
+                    format!("Cannot assign to constant or label '{name}'"),
+                    span,
+                );
+                None
+            }
+            None => {
+                self.error_code(
+                    DiagnosticCode::UnknownSymbol,
+                    format!("Unknown symbol '{name}'"),
+                    span,
+                );
+                None
+            }
+        }
+    }
+
+    pub(super) fn routine_in(
+        &self,
+        scope_id: ScopeId,
+        kind: RoutineKind,
+        name: &str,
+        arity: Option<usize>,
+    ) -> Option<Rc<Routine>> {
+        self.names
+            .scopes
+            .get(scope_id)?
+            .defs
+            .as_ref()?
+            .table(kind)
+            .get(name)?
+            .iter()
+            .find(|r| self.is_live(r.defined_pass) && arity.is_none_or(|n| r.params.len() == n))
+            .cloned()
+    }
+
+    pub(super) fn lookup_routine(
+        &self,
+        kind: RoutineKind,
+        name: &str,
+        root_only: bool,
+        arity: Option<usize>,
+    ) -> Option<Rc<Routine>> {
+        self.scope_chain(root_only)
+            .find_map(|id| self.routine_in(id, kind, name, arity))
+    }
+
+    pub(super) fn struct_in(&self, scope_id: ScopeId, name: &str) -> Option<Rc<Vec<String>>> {
+        self.names
+            .scopes
+            .get(scope_id)?
+            .defs
+            .as_ref()?
+            .structs
+            .get(name)
+            .filter(|s| self.is_live(s.defined_pass))
+            .map(|s| s.fields.clone())
+    }
+}
+
+/// Labels and named scopes that exist in the final pass.
+pub(super) fn build_symbol_tree(scopes: &Scopes, scope_id: ScopeId, pass: usize) -> SymbolScope {
+    let scope = &scopes[scope_id];
+    if scope.hide_locals {
+        return SymbolScope::default();
+    }
+    SymbolScope {
+        labels: scope
+            .symbols
+            .iter()
+            .filter(|(_, s)| !s.is_const && s.defined_pass == pass)
+            .filter_map(|(name, s)| Some((name.clone(), s.value.as_i64()?)))
+            .collect(),
+        children: scope
+            .children
+            .iter()
+            .filter(|(_, &id)| scopes[id].last_pass == pass)
+            .map(|(name, &id)| {
+                let child = with_stack(|| build_symbol_tree(scopes, id, pass));
+                (name.clone(), child)
+            })
+            .collect(),
+    }
+}
+
+impl context::ScopeState {
+    pub(super) fn begin_pass(&mut self, pass: usize) {
+        self.current_scope = ScopeId::ROOT;
+        self.restore_builtins(pass);
+        // Clear mutable `.var`s across all scopes while preserving symbols and named child scopes
+        self.scopes
+            .entries
+            .iter_mut()
+            .for_each(|scope| scope.vars.clear());
+    }
+
+    /// Bring back built-ins whose replacement is no longer defined.
+    fn restore_builtins(&mut self, pass: usize) {
+        let oldest_live = pass.saturating_sub(1);
+        let root = &mut self.scopes[ScopeId::ROOT];
+        self.shadowed_symbols.retain(|(name, value)| {
+            let replaced = root
+                .symbols
+                .get(name)
+                .is_some_and(|s| s.defined_pass >= oldest_live);
+            if !replaced {
+                root.symbols
+                    .insert(name.clone(), Symbol::built_in(value.clone()));
+            }
+            replaced
+        });
+        self.shadowed_routines.retain(|(kind, name, built_in)| {
+            let known = root
+                .defs
+                .get_or_insert_with(Default::default)
+                .table_mut(*kind)
+                .entry(name.clone())
+                .or_default();
+            let replaced = known
+                .iter()
+                .any(|r| r.defined_pass >= oldest_live && kind.conflicts(r, &built_in.params));
+            if !replaced {
+                known.retain(|r| !kind.conflicts(r, &built_in.params));
+                known.push(built_in.clone());
+            }
+            replaced
+        });
+    }
+
+    fn push(&mut self, parent: ScopeId, pass: usize) -> ScopeId {
+        let mut scope = Scope::new(Some(parent), self.transient_base.is_some());
+        scope.last_pass = pass;
+        scope.serial = self.next_serial;
+        self.next_serial += 1;
+        self.scopes.entries.push(scope);
+        ScopeId(self.scopes.entries.len() - 1)
+    }
+}

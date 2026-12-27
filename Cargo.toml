@@ -1,0 +1,17 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/dropkick-plugins",
+    "crates/dropkick-core",
+    "crates/dropkick-analysis",
+    "crates/dropkick-execution",
+    "crates/dropkick-lsp",
+    "crates/dropkick-cli",
+    "crates/dropkick-wasm",
+    "plugins/rle-cruncher",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"

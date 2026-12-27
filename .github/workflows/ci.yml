@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+      - run: rustup target add wasm32-unknown-unknown
+      - run: rustup component add rustfmt clippy
+      - run: cargo fmt --all --check
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      # Debug build: checks for arithmetic overflow and uses the most stack
+      - run: cargo test --workspace --locked
+      - run: python3 -B scripts/test_corpus.py
+      - run: cargo build --release --locked --target wasm32-unknown-unknown -p dropkick-wasm -p rle-cruncher
+      - run: node crates/dropkick-wasm/js/test_wasm.mjs

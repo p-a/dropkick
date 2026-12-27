@@ -1,0 +1,332 @@
+# MEGA65 user guide, 4510 and 45GS02 opcode tables, excluding reserved opcodes
+00 brk
+0112 ora ($12,X)
+02 cle
+03 see
+0412 tsb $12
+0512 ora $12
+0612 asl $12
+0712 rmb0 $12
+08 php
+0912 ora #$12
+0a asl A
+0b tsy
+0c3412 tsb $1234
+0d3412 ora $1234
+0e3412 asl $1234
+0f12ff bbr0 $12,*+2
+1000 bpl *+2
+1112 ora ($12),Y
+1212 ora ($12),Z
+130000 lbpl *+2
+1412 trb $12
+1512 ora $12,X
+1612 asl $12,X
+1712 rmb1 $12
+18 clc
+193412 ora $1234,Y
+1a inc A
+1b inz
+1c3412 trb $1234
+1d3412 ora $1234,X
+1e3412 asl $1234,X
+1f12ff bbr1 $12,*+2
+203412 jsr $1234
+2112 and ($12,X)
+223412 jsr ($1234)
+233412 jsr ($1234,X)
+2412 bit $12
+2512 and $12
+2612 rol $12
+2712 rmb2 $12
+28 plp
+2912 and #$12
+2a rol A
+2b tys
+2c3412 bit $1234
+2d3412 and $1234
+2e3412 rol $1234
+2f12ff bbr2 $12,*+2
+3000 bmi *+2
+3112 and ($12),Y
+3212 and ($12),Z
+330000 lbmi *+2
+3412 bit $12,X
+3512 and $12,X
+3612 rol $12,X
+3712 rmb3 $12
+38 sec
+393412 and $1234,Y
+3a dec A
+3b dez
+3c3412 bit $1234,X
+3d3412 and $1234,X
+3e3412 rol $1234,X
+3f12ff bbr3 $12,*+2
+40 rti
+4112 eor ($12,X)
+42 neg A
+43 asr A
+4412 asr $12
+4512 eor $12
+4612 lsr $12
+4712 rmb4 $12
+48 pha
+4912 eor #$12
+4a lsr A
+4b taz
+4c3412 jmp $1234
+4d3412 eor $1234
+4e3412 lsr $1234
+4f12ff bbr4 $12,*+2
+5000 bvc *+2
+5112 eor ($12),Y
+5212 eor ($12),Z
+530000 lbvc *+2
+5412 asr $12,X
+5512 eor $12,X
+5612 lsr $12,X
+5712 rmb5 $12
+58 cli
+593412 eor $1234,Y
+5a phy
+5b tab
+5c map
+5d3412 eor $1234,X
+5e3412 lsr $1234,X
+5f12ff bbr5 $12,*+2
+60 rts
+6112 adc ($12,X)
+6212 rts #$12
+630000 bsr *+2
+6412 stz $12
+6512 adc $12
+6612 ror $12
+6712 rmb6 $12
+68 pla
+6912 adc #$12
+6a ror A
+6b tza
+6c3412 jmp ($1234)
+6d3412 adc $1234
+6e3412 ror $1234
+6f12ff bbr6 $12,*+2
+7000 bvs *+2
+7112 adc ($12),Y
+7212 adc ($12),Z
+730000 lbvs *+2
+7412 stz $12,X
+7512 adc $12,X
+7612 ror $12,X
+7712 rmb7 $12
+78 sei
+793412 adc $1234,Y
+7a ply
+7b tba
+7c3412 jmp ($1234,X)
+7d3412 adc $1234,X
+7e3412 ror $1234,X
+7f12ff bbr7 $12,*+2
+8000 bra *+2
+8112 sta ($12,X)
+8212 sta ($12,SP),Y
+830000 lbra *+2
+8412 sty $12
+8512 sta $12
+8612 stx $12
+8712 smb0 $12
+88 dey
+8912 bit #$12
+8a txa
+8b3412 sty $1234,X
+8c3412 sty $1234
+8d3412 sta $1234
+8e3412 stx $1234
+8f12ff bbs0 $12,*+2
+9000 bcc *+2
+9112 sta ($12),Y
+9212 sta ($12),Z
+930000 lbcc *+2
+9412 sty $12,X
+9512 sta $12,X
+9612 stx $12,Y
+9712 smb1 $12
+98 tya
+993412 sta $1234,Y
+9a txs
+9b3412 stx $1234,Y
+9c3412 stz $1234
+9d3412 sta $1234,X
+9e3412 stz $1234,X
+9f12ff bbs1 $12,*+2
+a012 ldy #$12
+a112 lda ($12,X)
+a212 ldx #$12
+a312 ldz #$12
+a412 ldy $12
+a512 lda $12
+a612 ldx $12
+a712 smb2 $12
+a8 tay
+a912 lda #$12
+aa tax
+ab3412 ldz $1234
+ac3412 ldy $1234
+ad3412 lda $1234
+ae3412 ldx $1234
+af12ff bbs2 $12,*+2
+b000 bcs *+2
+b112 lda ($12),Y
+b212 lda ($12),Z
+b30000 lbcs *+2
+b412 ldy $12,X
+b512 lda $12,X
+b612 ldx $12,Y
+b712 smb3 $12
+b8 clv
+b93412 lda $1234,Y
+ba tsx
+bb3412 ldz $1234,X
+bc3412 ldy $1234,X
+bd3412 lda $1234,X
+be3412 ldx $1234,Y
+bf12ff bbs3 $12,*+2
+c012 cpy #$12
+c112 cmp ($12,X)
+c212 cpz #$12
+c312 dew $12
+c412 cpy $12
+c512 cmp $12
+c612 dec $12
+c712 smb4 $12
+c8 iny
+c912 cmp #$12
+ca dex
+cb3412 asw $1234
+cc3412 cpy $1234
+cd3412 cmp $1234
+ce3412 dec $1234
+cf12ff bbs4 $12,*+2
+d000 bne *+2
+d112 cmp ($12),Y
+d212 cmp ($12),Z
+d30000 lbne *+2
+d412 cpz $12
+d512 cmp $12,X
+d612 dec $12,X
+d712 smb5 $12
+d8 cld
+d93412 cmp $1234,Y
+da phx
+db phz
+dc3412 cpz $1234
+dd3412 cmp $1234,X
+de3412 dec $1234,X
+df12ff bbs5 $12,*+2
+e012 cpx #$12
+e112 sbc ($12,X)
+e212 lda ($12,SP),Y
+e312 inw $12
+e412 cpx $12
+e512 sbc $12
+e612 inc $12
+e712 smb6 $12
+e8 inx
+e912 sbc #$12
+ea eom
+eb3412 row $1234
+ec3412 cpx $1234
+ed3412 sbc $1234
+ee3412 inc $1234
+ef12ff bbs6 $12,*+2
+f000 beq *+2
+f112 sbc ($12),Y
+f212 sbc ($12),Z
+f30000 lbeq *+2
+f43412 phw #$1234
+f512 sbc $12,X
+f612 inc $12,X
+f712 smb7 $12
+f8 sed
+f93412 sbc $1234,Y
+fa plx
+fb plz
+fc3412 phw $1234
+fd3412 sbc $1234,X
+fe3412 inc $1234,X
+ff12ff bbs7 $12,*+2
+42420512 orq $12
+42420612 aslq $12
+42420a aslq
+42420d3412 orq $1234
+42420e3412 aslq $1234
+42421212 orq ($12)
+4242ea1212 orq [$12]
+ea1212 ora [$12],Z
+42421612 aslq $12,X
+42421a inq
+42421e3412 aslq $1234,X
+42422412 bitq $12
+42422512 andq $12
+42422612 rolq $12
+42422a rolq
+42422c3412 bitq $1234
+42422d3412 andq $1234
+42422e3412 rolq $1234
+42423212 andq ($12)
+4242ea3212 andq [$12]
+ea3212 and [$12],Z
+42423612 rolq $12,X
+42423a deq
+42423e3412 rolq $1234,X
+424243 asrq
+42424412 asrq $12
+42424512 eorq $12
+42424612 lsrq $12
+42424a lsrq
+42424d3412 eorq $1234
+42424e3412 lsrq $1234
+42425212 eorq ($12)
+4242ea5212 eorq [$12]
+ea5212 eor [$12],Z
+42425412 asrq $12,X
+42425612 lsrq $12,X
+42425e3412 lsrq $1234,X
+42426512 adcq $12
+42426612 rorq $12
+42426a rorq
+42426d3412 adcq $1234
+42426e3412 rorq $1234
+42427212 adcq ($12)
+4242ea7212 adcq [$12]
+ea7212 adc [$12],Z
+42427612 rorq $12,X
+42427e3412 rorq $1234,X
+42428512 stq $12
+42428d3412 stq $1234
+42429212 stq ($12)
+4242ea9212 stq [$12]
+ea9212 sta [$12],Z
+4242a512 ldq $12
+4242ad3412 ldq $1234
+4242b212 ldq ($12),Z
+4242eab212 ldq [$12],Z
+eab212 lda [$12],Z
+4242c512 cmpq $12
+4242c612 deq $12
+4242cd3412 cmpq $1234
+4242ce3412 deq $1234
+4242d212 cmpq ($12)
+4242ead212 cmpq [$12]
+ead212 cmp [$12],Z
+4242d612 deq $12,X
+4242de3412 deq $1234,X
+4242e512 sbcq $12
+4242e612 inq $12
+4242ed3412 sbcq $1234
+4242ee3412 inq $1234
+4242f212 sbcq ($12)
+4242eaf212 sbcq [$12]
+eaf212 sbc [$12],Z
+4242f612 inq $12,X
+4242fe3412 inq $1234,X

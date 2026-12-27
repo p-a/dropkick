@@ -1,0 +1,11 @@
+[package]
+name = "dropkick-lsp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+dropkick-analysis = { path = "../dropkick-analysis" }
+lsp-server = "0.7"
+serde_json = "1"
+url = "2"

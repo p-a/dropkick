@@ -1,0 +1,18 @@
+# Rust build output
+/target
+
+# OS / editor artifacts
+.DS_Store
+
+# Assembled C64 outputs
+*.prg
+*.bin
+*.sym
+*.vs
+*.dbg
+*.d64
+
+# Prevent accidental inclusion of third-party / KickAssembler binaries or docs
+*.jar
+KickAss*
+KickAssembler*

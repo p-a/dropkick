@@ -1,0 +1,84 @@
+name: Release
+on:
+  push:
+    tags: ['v*.*.*']
+permissions:
+  contents: read
+jobs:
+  package:
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-latest, platform: linux-x64 }
+          - { os: macos-latest, platform: darwin-arm64 }
+          - { os: windows-latest, platform: win32-x64 }
+    runs-on: ${{ matrix.os }}
+    env:
+      PLATFORM: ${{ matrix.platform }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - run: cargo build --locked --release -p dropkick-cli -p dropkick-lsp
+      - name: Test optimized workspace
+        if: runner.os == 'Linux'
+        run: |
+          cargo test --locked --release --workspace
+          python -B scripts/test_corpus.py
+      - run: |
+          python - <<'PYTHON'
+          import zipfile, os, pathlib, subprocess, tempfile
+          dest=pathlib.Path("packages")
+          dest.mkdir()
+          suffix=".exe" if os.name=="nt" else ""
+          archive=dest/("dropkick-"+os.environ["PLATFORM"]+".zip")
+          with zipfile.ZipFile(archive,"w",zipfile.ZIP_DEFLATED) as z:
+              for tool in ["dropkick","dropkick-lsp"]:
+                  z.write("target/release/"+tool+suffix,tool+suffix)
+              z.write("LICENSE")
+          # Exercise the actual archive on every target before uploading it.
+          with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(archive) as z:
+              z.extractall(tmp)
+              root = pathlib.Path(tmp)
+              versions = []
+              for name in ("dropkick", "dropkick-lsp"):
+                  tool = root / (name + suffix)
+                  if not suffix:
+                      if not (z.getinfo(tool.name).external_attr >> 16) & 0o111:
+                          raise SystemExit(f"{name} lost executable permissions")
+                      tool.chmod(0o755)
+                  versions.append(subprocess.check_output([tool, "--version"], cwd=root, timeout=15))
+              if not versions[0].strip() or versions[0] != versions[1]:
+                  raise SystemExit("Packaged tool versions disagree")
+              (root / "main.asm").write_text("*=$1000\nlda #42\nrts\n")
+              subprocess.run([root / ("dropkick" + suffix), "main.asm"], cwd=root, check=True, timeout=15)
+              if (root / "main.prg").read_bytes() != bytes.fromhex("00 10 a9 2a 60"):
+                  raise SystemExit("Packaged CLI produced an unexpected PRG")
+          PYTHON
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.platform }}
+          path: packages/*
+          if-no-files-found: error
+  release:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: packages
+          merge-multiple: true
+      - working-directory: packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum dropkick-* > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes dropkick-* SHA256SUMS

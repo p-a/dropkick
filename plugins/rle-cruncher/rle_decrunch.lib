@@ -1,0 +1,64 @@
+#importonce
+//--------------------------------------------------------------------
+// 6502 C64 decruncher for the `RleCrunch` WASM plugin (~50 bytes).
+//
+// Usage:
+//   #import "rle_decrunch.lib"
+//   RleDecrunch(crunched_data, $0400, $fb)   // uses ZP $fb..$fe
+//
+// Or call `rle_decrunch` directly after setting (rle_src) and (rle_dst).
+//--------------------------------------------------------------------
+
+.macro RleDecrunch(srcAddr, dstAddr, zpBase) {
+    lda #<srcAddr
+    sta zpBase
+    lda #>srcAddr
+    sta zpBase+1
+    lda #<dstAddr
+    sta zpBase+2
+    lda #>dstAddr
+    sta zpBase+3
+    jsr rle_decrunch
+}
+
+// Emit the 6502 decruncher routine using 4 consecutive zero-page bytes at `zpBase`:
+//   zpBase+0..1 = source pointer
+//   zpBase+2..3 = destination pointer
+.macro EmitRleDecruncher(zpBase) {
+@rle_decrunch: {
+        ldy #0
+next:   jsr get_byte
+        beq done            // $00 = end of stream
+        bmi rle_run         // bit 7 set = repeat run
+        tax                 // 1..127 literal bytes
+lit:    jsr get_byte
+        jsr put_byte
+        dex
+        bne lit
+        beq next
+rle_run:
+        and #$7f            // 2..127 repeated bytes
+        tax
+        jsr get_byte
+rep:    jsr put_byte
+        dex
+        bne rep
+        beq next
+done:   rts
+
+get_byte:
+        lda (zpBase),y
+        inc zpBase
+        bne !+
+        inc zpBase+1
+!:      ora #0              // restore Z/N flags from A
+        rts
+
+put_byte:
+        sta (zpBase+2),y
+        inc zpBase+2
+        bne !+
+        inc zpBase+3
+!:      rts
+}
+}

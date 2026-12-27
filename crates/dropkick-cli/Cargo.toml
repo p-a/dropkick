@@ -1,0 +1,19 @@
+[package]
+name = "dropkick-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "dropkick"
+path = "src/main.rs"
+
+[dependencies]
+dropkick-plugins = { path = "../dropkick-plugins" }
+serde_json = "1"
+dropkick-core = { path = "../dropkick-core" }
+dropkick-analysis = { path = "../dropkick-analysis" }
+sha2 = "0.10"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
