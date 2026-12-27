@@ -1,0 +1,231 @@
+use super::*;
+
+impl ExecCtx<'_> {
+    pub(super) fn call_struct_method(
+        &mut self,
+        name: String,
+        fields: Rc<StructData>,
+        op: StructMethod,
+        args: Vec<Value>,
+        span: &SourceSpan,
+    ) -> Value {
+        match op {
+            StructMethod::Name => self.text(name),
+            StructMethod::Count => Value::int(fields.order.len() as i64),
+            StructMethod::Fields => self.new_list(fields.order.iter().map(Value::text).collect()),
+            StructMethod::Lock => {
+                let value = Value::StructInstance { name, fields };
+                value.lock_graph(self.strict_kickass);
+                value
+            }
+            StructMethod::Get | StructMethod::Set => {
+                let key = self.read_element(args[0].clone());
+                let field = if let Value::String(s) = &key {
+                    &**s
+                } else if let Some(i) = self.index_arg(&key, fields.order.len(), span) {
+                    fields.order[i].as_str()
+                } else {
+                    return self.fail_code(
+                        DiagnosticCode::TypeMismatch,
+                        "Expected field name or index",
+                        span,
+                    );
+                };
+                let Some(value) = fields.get(field) else {
+                    return self.fail_code(
+                        DiagnosticCode::UnknownMember,
+                        format!("Unknown field name: {field}"),
+                        span,
+                    );
+                };
+                if op == StructMethod::Set {
+                    fields.set(field, args[1].clone());
+                    Value::Null
+                } else {
+                    self.read_element(value)
+                }
+            }
+        }
+    }
+    pub(super) fn call_list_method(
+        &mut self,
+        list: Rc<ListData>,
+        method: ListMethod,
+        args: Vec<Value>,
+        span: &SourceSpan,
+    ) -> Value {
+        // A forward-dependent index can shift every following element.
+        if matches!(method, ListMethod::Set | ListMethod::Remove)
+            && matches!(args.first(), Some(Value::Forward(_)))
+        {
+            list.set_depends_on_later();
+        }
+        self.pass.forward |= list.depends_on_later();
+        let len = list.borrow().len();
+        match method {
+            ListMethod::Add | ListMethod::AddAll => {
+                let items = match args.first() {
+                    Some(Value::List(other)) if method == ListMethod::AddAll => {
+                        if other.depends_on_later() {
+                            list.set_depends_on_later();
+                        }
+                        other.borrow().clone()
+                    }
+                    _ => args,
+                };
+                if len.saturating_add(items.len()) > MAX_LIST_SIZE {
+                    return self.fail_code(
+                        DiagnosticCode::ResourceLimit,
+                        format!("List size exceeded limit ({MAX_LIST_SIZE})"),
+                        span,
+                    );
+                }
+                list.grow(items.len());
+                self.check_memory();
+                list.borrow_mut().extend(items);
+            }
+            ListMethod::Get => {
+                let Some(i) = self.index_arg(&args[0], len, span) else {
+                    return Value::Unresolved;
+                };
+                let item = list.borrow()[i].clone();
+                return self.read_element(item);
+            }
+            ListMethod::Set => {
+                let Some(i) = self.index_arg(&args[0], len, span) else {
+                    return Value::Unresolved;
+                };
+                let old = std::mem::replace(&mut list.borrow_mut()[i], args[1].clone());
+                drop(old);
+            }
+            ListMethod::Remove => {
+                let Some(i) = self.index_arg(&args[0], len, span) else {
+                    return Value::Unresolved;
+                };
+                list.borrow_mut().remove(i);
+                list.shrink();
+            }
+            ListMethod::Size => return Value::int(len as i64),
+            ListMethod::Contains => {
+                return Value::Bool(list.borrow().iter().any(|v| v.eq_val(&args[0])));
+            }
+            ListMethod::Shuffle => {
+                // Reset the sequence each pass so layout and emission use the same permutation.
+                let mut items = list.borrow_mut();
+                for i in (1..len).rev() {
+                    items.swap(i, self.pass.random.index(i + 1));
+                }
+            }
+            ListMethod::Reverse => list.borrow_mut().reverse(),
+            ListMethod::Sort => {
+                // Taken out while sorting, since a list can contain itself
+                let mut items = std::mem::take(&mut *list.borrow_mut());
+                if self.strict_kickass {
+                    // In 5.25 nonnumbers share the largest finite numeric key.
+                    // Stable sorting preserves their input order, before +Inf and NaN.
+                    items.sort_by(|a, b| {
+                        compare_numbers(
+                            a.as_f64().unwrap_or(f64::MAX),
+                            b.as_f64().unwrap_or(f64::MAX),
+                        )
+                    });
+                } else {
+                    items.sort_by(compare_for_sort);
+                }
+                *list.borrow_mut() = items;
+            }
+            ListMethod::Lock => Value::List(list.clone()).lock_graph(self.strict_kickass),
+        }
+        Value::List(list)
+    }
+
+    pub(super) fn call_hashtable_method(
+        &mut self,
+        map: Rc<HashData>,
+        method: MapMethod,
+        args: Vec<Value>,
+        span: &SourceSpan,
+    ) -> Value {
+        if matches!(method, MapMethod::Put | MapMethod::Remove)
+            && args
+                .iter()
+                .step_by(2)
+                .any(|key| matches!(key, Value::Forward(_)))
+        {
+            map.set_depends_on_later();
+        }
+        self.pass.forward |= map.depends_on_later();
+        let mut keys = args
+            .iter()
+            .step_by(2)
+            .map(|key| self.checked_text(key, span));
+        match method {
+            MapMethod::Put => {
+                // Validate all keys before modifying the map, including in .asserterror.
+                let Some(keys) = keys.collect::<Option<Vec<_>>>() else {
+                    return Value::Unresolved;
+                };
+                for (key, value) in keys.into_iter().zip(args.into_iter().skip(1).step_by(2)) {
+                    map.put(key, value);
+                }
+                self.check_memory();
+            }
+            MapMethod::Get | MapMethod::Remove | MapMethod::ContainsKey => {
+                let Some(Some(key)) = keys.next() else {
+                    return Value::Unresolved;
+                };
+                if matches!(method, MapMethod::ContainsKey) {
+                    return Value::Bool(map.borrow().contains_key(&key));
+                }
+                if matches!(method, MapMethod::Remove) {
+                    let item = map.remove(&key).unwrap_or(Value::Null);
+                    return self.read_element(item);
+                }
+                let item = map.borrow().get(&key).cloned().unwrap_or(Value::Null);
+                return self.read_element(item);
+            }
+            MapMethod::Keys => {
+                let keys: Vec<Value> = map
+                    .borrow()
+                    .iter_ordered()
+                    .into_iter()
+                    .map(|(k, _)| Value::text(k))
+                    .collect();
+                return self.new_list(keys);
+            }
+            MapMethod::Size => return Value::int(map.borrow().len() as i64),
+            MapMethod::Lock => Value::Hashtable(map.clone()).lock_graph(self.strict_kickass),
+        }
+        Value::Hashtable(map)
+    }
+
+    pub(super) fn new_list(&mut self, items: Vec<Value>) -> Value {
+        let list = ListData::new(items);
+        self.containers.track_list(&list);
+        if self.pass.forward {
+            list.set_depends_on_later();
+        }
+        self.check_memory();
+        Value::List(list)
+    }
+}
+/// Numbers sort before everything else, which sorts as text.
+/// Any NaN (regardless of sign bit or payload) sorts after all other numbers, matching Java's
+/// `Double.compare` and keeping sort order identical across x86_64, ARM64, and WASM.
+fn compare_for_sort(a: &Value, b: &Value) -> Ordering {
+    match (a.as_f64(), b.as_f64()) {
+        (Some(x), Some(y)) => compare_numbers(x, y),
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => a.to_script_string().cmp(&b.to_script_string()),
+    }
+}
+
+fn compare_numbers(x: f64, y: f64) -> Ordering {
+    match (x.is_nan(), y.is_nan()) {
+        (true, true) => Ordering::Equal,
+        (true, false) => Ordering::Greater,
+        (false, true) => Ordering::Less,
+        (false, false) => x.total_cmp(&y),
+    }
+}

@@ -1,0 +1,9 @@
+[package]
+name = "dropkick-plugins"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+dropkick-core = { path = "../dropkick-core" }
+wasmi = "0.40"

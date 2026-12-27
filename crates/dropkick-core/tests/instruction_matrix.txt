@@ -1,0 +1,14 @@
+# Mode, operand (- for none), then all supported mnemonics including aliases.
+Immediate #$42 adc and cmp cpx cpy eor lda ldx ldy nop ora sbc lax anc alr asr arr axs sbx xaa ane
+ZeroPage $42 adc and asl bit cmp cpx cpy dec eor inc lda ldx ldy lsr nop ora rol ror sbc sta stx sty slo rla sre rra sax lax dcp isc isb
+ZeroPageX $42,x adc and asl cmp dec eor inc lda ldy lsr nop ora rol ror sbc sta sty slo rla sre rra dcp isc isb
+Absolute $1234 adc and asl bit cmp cpx cpy dec eor inc jmp jsr lda ldx ldy lsr nop ora rol ror sbc sta stx sty slo rla sre rra sax lax dcp isc isb
+AbsoluteX $1234,x adc and asl cmp dec eor inc lda ldy lsr nop ora rol ror sbc sta slo rla sre rra dcp isc isb shy
+AbsoluteY $1234,y adc and cmp eor lda ldx ora sbc sta slo rla sre rra lax dcp isc isb las ahx sha shx tas shs
+IndirectX ($42,x) adc and cmp eor lda ora sbc sta slo rla sre rra sax lax dcp isc isb
+IndirectY ($42),y adc and cmp eor lda ora sbc sta slo rla sre rra lax dcp isc isb ahx sha
+Implied - asl brk clc cld cli clv sec sed sei dex dey inx iny lsr nop pha php pla plp rol ror rti rts tax tay tsx txa txs tya kil jam
+Accumulator a asl lsr rol ror
+Relative *+2 bcc bcs beq bmi bne bpl bvc bvs
+Indirect ($1234) jmp
+ZeroPageY $42,y ldx stx sax lax

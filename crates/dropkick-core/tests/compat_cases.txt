@@ -1,0 +1,4111 @@
+Programs and what KickAssembler 5.25 does with them, checked by compat.rs.
+The file bin.dat contains the bytes 1 to 6.
+
+=== name
+source
+--> error DropkickCode | First KickAssembler error message
+--> file: bytes in hex (`prg` is the default output)
+--> prg: bytes in hex | rejected: First KickAssembler error for a Dropkick extension
+
+=== al1
+*=$1005
+ nop
+.align 7
+ rts
+--> prg: 0510ea60
+
+=== al2
+*=$1005
+ nop
+.align 0
+ rts
+--> error InvalidAlignment | Page size must be positive.
+
+=== amb1
+.pseudocommand m a { lda a }
+*=$1000
+ m ($10),y
+ m ($10,x)
+ m (1+2)*2
+ m ($10+1)
+--> error InvalidAddressingMode | invalid adressingmode. 'lda' doesn't support INDIRECT mode
+
+=== amb2
+.pseudocommand j a { jmp a }
+*=$1000
+ j ($1234)
+--> prg: 00106c3412
+
+=== amb3
+.pseudocommand j a { jmp a }
+*=$1000
+ j($1234)
+--> error UnknownMacro | Macro command 'j' not defined
+
+=== amb5
+.pseudocommand j a { jmp a }
+.macro j(a) { .byte a }
+*=$1000
+ j (5)
+ j(5)
+ :j(5)
+--> prg: 00106c05000505
+
+=== amb6
+.pseudocommand m a:b { lda a
+ sta b }
+*=$1000
+ m ($10),y:($20),y
+ :m ($10,x):$20
+ m $20:($10),y
+--> prg: 0010b1109120a1108520a5209110
+
+=== bitand_bool
+*=$1000
+.if (true & false) .byte 1
+.byte 2
+--> error TypeMismatch | Unknown function : &
+
+=== bool_add
+*=$1000
+.byte true+1
+--> error TypeMismatch | Unknown function : +
+
+=== bool_eq_num
+*=$1000
+.if (true==1) .byte 1
+.byte 2
+--> prg: 001002
+
+=== byte_bool
+*=$1000
+.byte true
+--> error TypeMismatch | Can't get a double representation from a value of type boolean
+
+=== charat_oob
+*=$1000
+.byte "abc".charAt(9)
+--> error IndexOutOfBounds | Index out of bounds: 9
+
+=== cmp_str
+*=$1000
+.if ("a"<"b") .byte 1
+.byte 2
+--> error TypeMismatch | Unknown function : <
+
+=== dup_builtin
+*=$1000
+RED: nop
+ jmp RED
+--> prg: 0010ea4c0010
+
+=== dup_enum
+.enum{A,B}
+.enum{A}
+*=$1000
+.byte A
+--> error DuplicateSymbol | The symbol 'A' is already defined
+
+=== dup_fnparam
+.function f(a){ .var a=3
+ .return a }
+*=$1000
+.byte f(1)
+--> error DuplicateSymbol | The symbol 'a' is already defined
+
+=== dup_forbody
+*=$1000
+.for(var i=0;i<2;i++){ l: nop
+ jmp l }
+--> prg: 0010ea4c0010ea4c0410
+
+=== dup_forvar
+*=$1000
+.for(var i=0;i<2;i++){ .var i=9
+ .byte i }
+--> prg: 00100909
+
+=== dup_func
+.function f(){.return 1}
+.function f(){.return 2}
+*=$1000
+.byte f()
+--> error DuplicateSymbol | The function 'f' is already defined.
+
+=== dup_func_overload
+.function f(a){.return 1}
+.function f(a,b){.return 2}
+*=$1000
+.byte f(1),f(1,2)
+--> prg: 00100102
+
+=== dup_ifnob
+*=$1000
+.if(true) .var x=1
+.if(true) .var x=2
+ nop
+--> prg: 0010ea
+
+=== dup_labelscope
+*=$1000
+a:{ nop }
+a:{ nop }
+--> error DuplicateSymbol | The symbol 'a' is already defined
+
+=== dup_macro
+.macro m(){nop}
+.macro m(){rts}
+*=$1000
+ m()
+--> error DuplicateSymbol | The macro 'm'  is already defined
+
+=== dup_macro_overload
+.macro m(a){nop}
+.macro m(a,b){rts}
+*=$1000
+ m(1)
+ m(1,2)
+--> error DuplicateSymbol | The macro 'm'  is already defined
+
+=== dup_ns
+.namespace a {.label x=1}
+.namespace a {.label x=2}
+*=$1000
+.byte a.x
+--> error DuplicateSymbol | The symbol 'x' is already defined
+
+=== dup_param
+.macro m(a){ .var a=3
+ .byte a }
+*=$1000
+ m(1)
+--> error DuplicateSymbol | The symbol 'a' is already defined
+
+=== dup_struct
+.struct A{x}
+.struct A{y}
+*=$1000
+ nop
+--> error DuplicateSymbol | Can't define constructor for the struct 'A'. The function name is already used
+
+=== dup_var_label
+*=$1000
+.var x=1
+x: nop
+--> error DuplicateSymbol | The symbol 'x' is already defined
+
+=== fn_noret
+.function f(){ .var a=1 }
+*=$1000
+.print f()
+.byte 1
+--> prg: 001001
+
+=== func_many
+.function f(a){.return a}
+*=$1000
+.byte f(1,2)
+--> error InvalidArgumentCount | Invalid number of arguments for function 'f'
+
+=== fwdpc
+*=e
+ nop
+.label e=$1000
+--> prg: 0010ea
+
+=== fz1
+*=$1000
+.label x=y+1
+ lda x
+.label y=$20
+--> prg: 0010ad2100
+
+=== fz10
+*=$1000
+ m()
+.macro m(){ lda z
+.label z=$20
+ lda z }
+--> prg: 0010ad2000a520
+
+=== fz11
+*=$1000
+ lda n.z
+.namespace n { .label z=$20 }
+ lda n.z
+--> prg: 0010ad2000a520
+
+=== fz12
+*=$1000
+.const c=y
+ lda c
+.label y=$20
+--> prg: 0010ad2000
+
+=== fz13
+*=$1000
+.var v=0
+.eval v=y
+ lda v
+.label y=$20
+--> prg: 0010ad2000
+
+=== fz14
+*=$1000
+ lda y*0+5
+.label y=$20
+--> prg: 0010ad0500
+
+=== fz15
+*=$1000
+ lda.zp y
+.label y=$20
+--> prg: 0010a520
+
+=== fz16
+*=$1000
+ lda true ? 5 : y
+.label y=$20
+--> prg: 0010a505
+
+=== fz17
+*=$1000
+ lda z: y
+ lda z
+.label y=$20
+--> prg: 0010ad2000ad0110
+
+=== fz19
+.pseudocommand mov s:d { lda s
+ sta d }
+*=$1000
+ mov y:$20
+.label y=$20
+--> prg: 0010ad20008520
+
+=== fz2
+.macro m(a){ lda a }
+*=$1000
+ m(y)
+.label y=$20
+--> prg: 0010ad2000
+
+=== fz20
+*=$1000
+ f()
+ lda q.k
+.macro f(){ nop }
+q: { .label k=$30 }
+--> prg: 0010eaad3000
+
+=== fz3
+.function f(a){ .return a+1 }
+*=$1000
+ lda f(y)
+.label y=$20
+--> prg: 0010ad2100
+
+=== fz4
+*=$1000
+ lda <y
+ lda #y
+.label y=$20
+--> prg: 0010ad2000a920
+
+=== fz5
+*=$1000
+.var l=List().add(y)
+ lda l.get(0)
+.label y=$20
+--> prg: 0010ad2000
+
+=== fz6
+ .pseudocommand m a { lda a }
+*=$1000
+ m y
+.label y=$20
+--> prg: 0010ad2000
+
+=== fz7
+*=$1000
+ lda x
+ sta (x),y
+ lda x,x
+ ldx x,y
+.label x=$20
+--> prg: 0010ad20009120bd2000be2000
+
+=== fz8
+*=$10
+ lda !+
+!: nop
+--> prg: 1000ad1300ea
+
+=== fz9
+*=$10
+ lda a
+a: nop
+ lda a
+--> prg: 1000ad1300eaa513
+
+=== ht_missing
+*=$1000
+.var h=Hashtable()
+.print h.get("x")
+.if (h.get("x")==null) .byte 1
+.byte 2
+--> prg: 00100102
+
+=== ht_order
+*=$1000
+.var h=Hashtable()
+.eval h.put("cX1ab_",0)
+.eval h.put("bf0a Zdab",1)
+.eval h.put("XbdbZXa",2)
+.eval h.put("d1",3)
+.eval h.put("0",4)
+.eval h.put("adaZ_ce",5)
+.eval h.put("cZb0eZ_",6)
+.eval h.put("b00",7)
+.eval h.put("fbZ2",8)
+.eval h.put("0a",9)
+.eval h.put("Y1ZX",10)
+.eval h.put("Y0 Yfe",11)
+.eval h.put("3c23",12)
+.eval h.put("b0eZ",13)
+.eval h.put(" f2Ye0bb",14)
+.eval h.put("Xc3fc YXa",15)
+.eval h.put("3Z",16)
+.eval h.put("f2f0Y0",17)
+.eval h.put("b_beY21b",18)
+.eval h.put("2",19)
+.eval h.put("101_Y",20)
+.eval h.put("2X 1f",21)
+.eval h.put("Y",22)
+.eval h.put("c0bYad",23)
+.eval h.put("c2dXX",24)
+.eval h.put("bcYXZe c",25)
+.eval h.put("_Ze2Xf1",26)
+.eval h.put("dcbccd1",27)
+.eval h.put("aY_0",28)
+.eval h.put("eea",29)
+.eval h.put("XZf",30)
+.eval h.put("c2_Z01",31)
+.eval h.put("XXXXbY1Xa",32)
+.eval h.put("bdYc",33)
+.eval h.put("f0",34)
+.eval h.put("b",35)
+.eval h.put("Zbf",36)
+.eval h.put("0Xc1",37)
+.eval h.put("f0fYb",38)
+.eval h.put("_Y",39)
+.eval h.put("YYebcb2f",40)
+.eval h.put("Y_2cZ",41)
+.eval h.put("d",42)
+.eval h.put("fc2Z a3Ze",43)
+.eval h.put("2_",44)
+.eval h.put("Zf cf",45)
+.eval h.put("ZZ3Z",46)
+.eval h.put("1d0333",47)
+.eval h.put("3d_X",48)
+.eval h.put("dZYf",49)
+.eval h.put("a",50)
+.eval h.put("Yed20",51)
+.eval h.put("Y3 2ff",52)
+.eval h.put("db",53)
+.eval h.put("Ydfd",54)
+.eval h.put("0 0_aY 1",55)
+.eval h.put("31b_1b",56)
+.eval h.put("323dY c",57)
+.eval h.put("31fb32X",58)
+.eval h.put("X2b2ccca",59)
+.eval h.put("0 Y",60)
+.eval h.put("0_0",61)
+.eval h.put("1 fcZZca",62)
+.eval h.put("3",63)
+.eval h.put("Z2",64)
+.eval h.put("X_d",65)
+.eval h.put("aede",66)
+.eval h.put("d30feZX_c",67)
+.eval h.put(" ",68)
+.eval h.put(" Y10_ ",69)
+.eval h.put("X_  ZcZcZ",70)
+.eval h.put("a_Y3c0a33",71)
+.eval h.put("ccY",72)
+.eval h.put("Za",73)
+.eval h.put("1ZZZY3",74)
+.eval h.put(" Z",75)
+.eval h.put("ea3b",76)
+.eval h.put("YZa3  bYf",77)
+.eval h.put("0Zd2eYZZ3",78)
+.eval h.put("Zd2Z   e",79)
+.eval h.put(" d_YcXbXY",80)
+.eval h.put("b1dXbd",81)
+.eval h.put("3b 3c",82)
+.eval h.put("ce cYd",83)
+.eval h.put("X ",84)
+.eval h.put("c1_dc2XZ",85)
+.eval h.remove("adaZ_ce")
+.eval h.remove("fbZ2")
+.eval h.remove("Y0 Yfe")
+.eval h.remove(" f2Ye0bb")
+.eval h.remove("f2f0Y0")
+.eval h.remove("101_Y")
+.eval h.remove("c0bYad")
+.eval h.remove("_Ze2Xf1")
+.eval h.remove("eea")
+.eval h.remove("XXXXbY1Xa")
+.eval h.remove("b")
+.eval h.remove("f0fYb")
+.eval h.put("adaZ_ce",200)
+.for(var i=0;i<20;i++) .eval h.put(i,i+100)
+.eval h.put(1.5,250)
+.var k=h.keys()
+.for(var i=0;i<k.size();i++) .byte h.get(k.get(i))
+--> prg: 001036391b4c47104222310d282d4d1f37404f4e0a24536e446f3b45707172731e74153e7576776409296566306768696a6b6cfa6d3a4b52064100014a25212f49540c382b030f021651271218323d07331c2ac8433c2c2e34195548463550
+
+=== ht_small
+*=$1000
+.var h=Hashtable().put("zebra",1,"apple",2,"mid",3)
+.var k=h.keys()
+.for(var i=0;i<k.size();i++) .byte h.get(k.get(i))
+--> prg: 0010010203
+
+=== imm_bool
+*=$1000
+ lda #true
+--> error TypeMismatch | The value of a Command Argument Value must be an integer. This expression returns a value of type 'boolean'
+
+=== list_init
+*=$1000
+.var l=List(2)
+.byte l.get(0)
+--> error TypeMismatch | Can't get a double representation from a value of type Null
+
+=== list_init_print
+*=$1000
+.var l=List(2)
+.print l.get(0)
+.byte 1
+--> prg: 001001
+
+=== list_rem_oob
+*=$1000
+.var l=List(2)
+.eval l.remove(5)
+.byte 1
+--> error IndexOutOfBounds | Index out of bound : 5
+
+=== list_set_oob
+*=$1000
+.var l=List(2)
+.eval l.set(5,1)
+.byte 1
+--> error IndexOutOfBounds | Index out of bound : 5
+
+=== pc_few
+.pseudocommand m a:b { lda a }
+*=$1000
+ m #1
+--> prg: 0010a901
+
+=== pc_many
+.pseudocommand m a { lda a }
+*=$1000
+ m #1:#2
+--> error InvalidArgumentCount | Too many arguments for pseudo command
+
+=== struct0
+.struct A{x,y}
+*=$1000
+.var a=A()
+.eval a.x=4
+.byte a.x
+--> prg: 001004
+
+=== struct_null
+.struct A{x,y}
+*=$1000
+.var a=A()
+.print a.x
+.byte 1
+--> prg: 001001
+
+=== substr_oob
+*=$1000
+.text "abc".substring(1,9)
+--> error IndexOutOfBounds | End index out of bounds: 9
+
+=== tr1
+*=$1000
+.const a=1 .const b=2
+.byte a,b
+--> error Syntax | Syntax error
+
+=== tr10
+*=$1000
+{ nop rts }
+--> error UnknownSymbol | Unknown symbol 'rts'
+
+=== tr11
+*=$1000
+.enum{A,B} .byte B
+--> prg: 001001
+
+=== tr12
+*=$1000
+.byte 1 .byte 2
+--> error Syntax | Syntax error
+
+=== tr2
+*=$1000
+{ nop } rts
+--> prg: 0010ea60
+
+=== tr3
+*=$1000
+.for(var i=0;i<1;i++){ nop } rts
+--> prg: 0010ea60
+
+=== tr4
+*=$1000
+ nop; rts
+--> prg: 0010ea60
+
+=== tr5
+*=$1000
+a: b: nop
+--> prg: 0010ea
+
+=== tr6
+*=$1000
+.if(true){ nop } rts
+--> prg: 0010ea60
+
+=== tr7
+*=$1000
+ nop nop
+--> error UnknownSymbol | Unknown symbol 'nop'
+
+=== tr9
+*=$1000
+!: !: nop
+--> prg: 0010ea
+
+=== var_in_while
+*=$1000
+.var i=0
+.while(i<2){ .var q=i
+ .byte q
+ .eval i++ }
+--> prg: 00100001
+
+=== asrt
+.assert "x", 1+1, 2
+.asserterror "y", List().get(3)
+*=$1000
+ nop
+--> prg: 0010ea
+
+=== builtin_fn_override
+.function sin(x){.return 7}
+*=$1000
+.byte sin(1)
+--> prg: 001007
+
+=== dup_autoinc
+.macro BasicUpstart2(x) { nop }
+*=$1000
+ BasicUpstart2(1)
+--> prg: 0010ea
+
+=== dupseginv
+.segmentdef A [start=$1000]
+.segment A
+ nop
+.segment A [start=$2000]
+ nop
+--> error DuplicateSymbol | Already have a segment by the name of: A
+
+=== evalconst
+*=$1000
+.const a=1
+.eval a=2
+.byte a
+--> error InvalidAssignment | Cannot write to a constant
+
+=== filens
+.filenamespace foo
+*=$1000
+a: nop
+--> prg: 0010ea
+
+=== fmt
+*=$1000
+.print toIntString(-5,4)
+.print toIntString(12345,3)
+.print toHexString(-1,4)
+.print toBinaryString(5,8)
+.print toHexString(4294967296)
+.print List().add(1,"a",List().add(2))
+.print 1/3
+.print true
+.print toHexString(300,2)
+.byte 1
+--> prg: 001001
+
+=== fnscope
+*=$1000
+.function f(){ .if(true) .var q=3
+ .return q }
+.byte f()
+--> error UnknownSymbol | Unknown symbol 'q'
+
+=== for1
+*=$1000
+.for(var i=0;i<2;i++) l: nop
+ jmp l
+--> error UnknownSymbol | Unknown symbol 'l'
+
+=== hodd
+*=$1000
+.var h=Hashtable().put(1)
+.byte 1
+--> error InvalidArgumentCount | Missing value in key-value pair for hash table
+
+=== ht1
+*=$1000
+.var h=Hashtable().put(1,5,"1",6)
+.byte h.keys().size()
+.byte h.get(1)
+--> prg: 00100106
+
+=== ht2
+*=$1000
+.var h=Hashtable().put(1,5,2.5,6,true,7,"zz",8)
+.for(var i=0;i<4;i++) .print h.keys().get(i)
+.byte 1
+--> prg: 001001
+
+=== if1
+*=$1000
+.if(true) .var x=1
+.byte x
+--> error UnknownSymbol | Unknown symbol 'x'
+
+=== if2
+*=$1000
+.if(true) l: nop
+ jmp l
+--> error UnknownSymbol | Unknown symbol 'l'
+
+=== if3
+*=$1000
+.if(true) .const x=1
+.byte x
+--> error UnknownSymbol | Unknown symbol 'x'
+
+=== if4
+*=$1000
+.if(true) { .const x=1 }
+.byte x
+--> error UnknownSymbol | Unknown symbol 'x'
+
+=== if5
+*=$1000
+.if(true) .eval foo()
+.function foo(){.return 1}
+ nop
+--> prg: 0010ea
+
+=== macro_and_fn
+.macro a(x){nop}
+.function a(x){.return 1}
+.pseudocommand a x {rts}
+*=$1000
+ a(1)
+.byte a(1)
+ a #1
+--> prg: 0010ea0160
+
+=== min3
+*=$1000
+.print min(3,2,1)
+.byte 1
+--> error InvalidArgumentCount | Invalid number of arguments for function 'min'
+
+=== mlscope
+*=$1000
+!l: nop
+{ jmp !l-
+ jmp !l+ }
+!l: nop
+--> prg: 0010ea4c00104c0710ea
+
+=== nullb
+*=$1000
+.byte null
+--> error TypeMismatch | Can't get a double representation from a value of type Null
+
+=== setpcbig
+*=$12000
+ nop
+--> prg: 0020ea
+
+=== sin0
+*=$1000
+.print sin()
+.byte 1
+--> error InvalidArgumentCount | Invalid number of arguments for function 'sin'
+
+=== sinstr
+*=$1000
+.print sin("a")
+.byte 1
+--> error TypeMismatch | Can't get a double representation from a value of type String
+
+=== strmul
+*=$1000
+.byte "a"*2
+--> error TypeMismatch | Unknown function : *
+
+=== structset
+.struct A{x}
+*=$1000
+.var a=A(1)
+.eval a.zz=4
+.byte a.x
+--> error UnknownMember | Variable 'zz' not present on value of type 'struct'
+
+=== add_null
+*=$1000
+.var h=Hashtable()
+.print "x"+h.get("q")
+.byte 1
+--> prg: 001001
+
+=== al_ov
+*=$1005
+ nop
+.align $100
+ nop
+*=$1010
+ nop
+--> error SegmentOverlap | In segment 'Default' the memoryblock 'Unnamed' ($1005-$1100) overlaps 'Unnamed' ($1010-$1010)
+
+=== al_ov2
+*=$1005
+ nop
+.align $100
+ nop
+*=$1105
+ nop
+--> prg: 0510ea00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000ea00000000ea
+
+=== asn
+*=$1000
+.byte "zz".asNumber()
+--> error InvalidNumber | Not a valid number : zz
+
+=== asn2
+*=$1000
+.byte "1f".asNumber(16)
+--> prg: 00101f
+
+=== bin1
+*=$1000
+.var b=LoadBinary("bin.dat")
+.byte b.get(9)
+--> error IndexOutOfBounds | index out of range : 9
+
+=== bin2
+*=$1000
+.var b=LoadBinary("bin.dat")
+.byte b.get(1)
+--> prg: 001002
+
+=== branch_far
+*=$1000
+ bne $2000
+--> error BranchOutOfRange | relative address is illegal (jump distance is too far: 4094).
+
+=== const_list
+*=$1000
+.const l=List()
+.eval l.add(1)
+.byte l.size()
+x: jmp x
+--> prg: 0010014c0110
+
+=== dup_pc
+.pseudocommand m a {lda a}
+.pseudocommand m a {ldx a}
+*=$1000
+ m #1
+--> error DuplicateSymbol | The pseudo command 'm'  is already defined
+
+=== dup_pc2
+.pseudocommand m a {lda a}
+.pseudocommand m a:b {ldx a}
+*=$1000
+ m #1
+--> error DuplicateSymbol | The pseudo command 'm'  is already defined
+
+=== filemin
+.segmentdef A [start=$1004]
+.file [name="x.prg",segments="A",min=$1000,max=$100f,fill]
+.segment A
+ nop
+.segment Default
+*=$3000
+ nop
+--> prg: 0030ea
+--> x.prg: 001000000000ea0000000000000000000000
+
+=== hide
+.segmentdef A [start=$1000,hide,dest="1541"]
+.segment A
+ nop
+.segment Default
+*=$3000
+ nop
+--> prg: 0030ea
+
+=== imm_big
+*=$1000
+ lda #300
+ lda #-1
+.byte 300,-1
+--> prg: 0010a92ca9ff2cff
+
+=== imm_frac
+*=$1000
+ lda #1.9
+.byte 2.5, -1.5
+--> prg: 0010a90102ff
+
+=== imp1
+*=$1000
+.import binary "bin.dat",5
+--> prg: 001006
+
+=== imp2
+*=$1000
+.import binary "bin.dat",9
+--> prg: 0000
+
+=== imp3
+*=$1000
+.import binary "bin.dat",2,9
+--> error ImportRange | File is too short for the desired length
+
+=== imp4
+*=$1000
+.import binary "bin.dat",2,2
+--> prg: 00100304
+
+=== ind_big
+*=$1000
+ lda ($1234),y
+--> prg: 0010b134
+
+=== minmaxseg
+.segmentdef A [start=$1000,max=$1001]
+.segment A
+ nop
+ nop
+ nop
+.segment Default
+*=$3000
+ nop
+--> error SegmentBounds | In segment 'A' the memoryblock 'A' ($1000-$1002) is out of segment bounds ($0000-$1001).
+
+=== mod_seg
+*=$1000
+.segmentdef A [start=$2000]
+.modify X() {
+.segment A
+ nop
+}
+--> error SegmentLocked | Unknown modifyer: X
+
+=== neg_fill
+*=$1000
+.fill -1,0
+--> error InvalidFillCount | The size of a fill directive can't be negative. Size=-1
+
+=== neg_pc
+*=-5
+ nop
+--> error InvalidAddress | Memory address may not be negative!
+
+=== pc_in_pp
+*=$1000
+.pseudopc $5000 {
+ nop
+*=$3000
+x: nop
+}
+.word x
+--> error InvalidPseudoPc | You can't start a new memoryblock in pseudo pc mode
+
+=== pp_in_pp
+*=$1000
+.pseudopc $5000 {
+ nop
+.pseudopc $6000 {
+x: nop
+}
+y: nop }
+.word x,y
+--> error InvalidPseudoPc | You can't nest pseudo pc directives
+
+=== seg_fwd
+.segment Code
+d: nop
+.segmentdef Code [start=$1000]
+.segment Default
+.word d
+--> error UnknownSegment | Undefined segment 'Code'
+
+=== segs
+.segmentdef A [start=$1000]
+.segmentdef B [start=$1010]
+.segmentdef All [outPrg="x.prg",segments="A,B"]
+.segment A
+ nop
+.segment B
+ rts
+.segment Default
+*=$3000
+ nop
+--> prg: 0030ea
+--> x.prg: 0010ea00000000000000000000000000000060
+
+=== st_label
+.struct A{x}
+*=$1000
+A: nop
+.var q=A(1)
+.byte q.x
+ jmp A
+--> prg: 0010ea014c0010
+
+=== text_num
+*=$1000
+.text 5
+--> prg: 001035
+
+=== type_bad
+.file [name="x.prg",type="zip"]
+*=$1000
+ nop
+--> error UnknownFileType | Unknown type: zip
+
+=== zpx_big
+*=$1000
+ lda.zp $1234
+--> prg: 0010a534
+
+=== algn
+.segmentdef Data [start=$1001,align=$100]
+.segment Data
+d: .byte 1
+.segment Default
+*=$3000
+.word d
+--> prg: 00300011
+
+=== def1
+.segmentdef Default [start=$1234]
+d: .word d
+--> error DuplicateSymbol | Already have a segment by the name of: Default
+
+=== def2
+.segmentdef A [start=$1000]
+.segmentdef A [start=$2000]
+.segment A
+d: nop
+.segment Default
+*=$3000
+.word d
+--> error DuplicateSymbol | Already have a segment by the name of: A
+
+=== empty
+.label x=1
+--> prg: 0000
+
+=== fl1
+.file [name="x.prg",segments="Nope"]
+*=$1000
+ nop
+--> error UnknownSegment | Subsegment 'Nope' not defined.
+
+=== fl2
+.file [name="x.prg",bogus=1]
+*=$1000
+ nop
+--> error UnknownParameter | Unknown parameter
+
+=== fl6
+.segmentdef A [start=$1000,virtual]
+.file [name="x.prg",segments="A"]
+.segment A
+ nop
+.segment Default
+*=$3000
+ nop
+--> prg: 0030ea
+--> x.prg: 0000
+
+=== inl1
+.segment Code [start=$1000]
+d: nop
+.segment Default
+*=$3000
+.word d
+.segment Code
+e: nop
+.segment Default
+.word e
+--> prg: 003000100110
+
+=== inl2
+.segmentdef Code [start=$1000]
+.segment Code [start=$2000]
+d: nop
+.segment Default
+*=$3000
+.word d
+--> error DuplicateSymbol | Already have a segment by the name of: Code
+
+=== mm1
+.segmentdef Code [min=$1000,max=$100f,fill]
+.file [name="x.prg",segments="Code"]
+.segment Code
+*=$1004
+ nop
+.segment Default
+*=$3000
+ nop
+--> prg: 0030ea
+--> x.prg: 001000000000ea0000000000000000000000
+
+=== mm2
+.segmentdef Code [min=$1000,max=$100f,fill,fillByte=$ff]
+.file [name="x.prg",segments="Code"]
+.segment Code
+*=$1004
+ nop
+.segment Default
+*=$3000
+ nop
+--> prg: 0030ea
+--> x.prg: 0010ffffffffeaffffffffffffffffffffff
+
+=== mm3
+.segmentdef Code [min=$1000,max=$100f]
+.segment Code
+*=$0ff0
+ nop
+.segment Default
+*=$3000
+ nop
+--> error SegmentBounds | In segment 'Code' the memoryblock 'Unnamed' ($0ff0-$0ff0) is out of segment bounds ($1000-$100f).
+
+=== mm4
+.segmentdef Code [min=$1000]
+.segment Code
+d: nop
+.segment Default
+*=$3000
+ .word d
+--> prg: 00300020
+
+=== mm5
+.segmentdef Code [start=$1000,fill]
+.file [name="x.prg",segments="Code"]
+.segment Code
+ nop
+.segment Default
+*=$3000
+ nop
+--> error MissingBounds | Cant use fill without both min and max
+
+=== mm6
+.segmentdef Code [min=$1000,max=$100f,fill]
+.file [name="x.bin",type="bin",segments="Code"]
+.segment Code
+*=$1004
+ nop
+.segment Default
+*=$3000
+ nop
+--> prg: 0030ea
+--> x.bin: 00000000ea0000000000000000000000
+
+=== nam1
+.segmentdef Code [start=$1000]
+.segment Code "Hello"
+d: nop
+.segment Code "Again"
+e: nop
+.segment Default
+*=$3000
+.word d,e
+--> prg: 003000100110
+
+=== ov1
+.segmentdef Code [start=$1000,allowOverlap]
+.file [name="x.prg",segments="Code"]
+.segment Code
+ nop
+ nop
+*=$1001
+ rts
+.segment Default
+*=$3000
+ nop
+--> prg: 0030ea
+--> x.prg: 0010ea60
+
+=== ov2
+.segmentdef A [start=$1000]
+.segmentdef B [start=$1000]
+.file [name="x.prg",segments="A,B"]
+.segment A
+ nop
+.segment B
+ rts
+.segment Default
+*=$3000
+ nop
+--> error SegmentOverlap | In segment '<<.file:x.prg>>' the memoryblock 'B' ($1000-$1000) overlaps 'A' ($1000-$1000)
+
+=== ov3
+.segmentdef A [start=$1000]
+.segmentdef B [start=$1000]
+.file [name="x.prg",segments="A,B",allowOverlap]
+.segment A
+ nop
+.segment B
+ rts
+.segment Default
+*=$3000
+ nop
+--> prg: 0030ea
+--> x.prg: 001060
+
+=== ov4
+*=$1000 virtual
+ nop
+*=$1000 virtual
+ rts
+*=$1000
+ nop
+--> prg: 0010ea
+
+=== ov5
+*=$1000
+.fill 4,1
+*=$1001 virtual
+ nop
+--> prg: 001001010101
+
+=== ovf
+*=$fffe
+.fill 4,1
+.align $100
+ nop
+--> prg: feff010101010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000ea
+
+=== ppseg
+.segmentdef A [start=$1000]
+*=$3000
+.pseudopc $5000 {
+ nop
+.segment A
+a: nop
+.segment Default
+b: nop
+}
+ .word a,b
+--> error SegmentLocked | Can't switch segment while inside a pseudopc directive
+
+=== psalign
+*=$1001
+.pseudopc $2003 {
+x: nop
+.align $10
+y: nop
+}
+z: .word x,y,z
+--> prg: 0110ea000000000000000000000000ea032010200f10
+
+=== sa1
+.segmentdef Code [start=$1000]
+.segmentdef Data [startAfter="Code"]
+.file [name="x.prg",segments="Code,Data"]
+.segment Code
+ nop
+*=$1100
+ nop
+*=$1050
+ nop
+.segment Data
+d: .byte 1
+.segment Default
+*=$3000
+.word d
+--> prg: 00305110
+--> x.prg: 0010ea00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000ea01000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000ea
+
+=== sa2
+.segmentdef Code [start=$1000]
+.segmentdef Data [startAfter="Code",align=$100]
+.segment Code
+ nop
+.segment Data
+d: .byte 1
+.segment Default
+*=$3000
+.word d
+--> prg: 00300011
+
+=== sa3
+.segmentdef Code [start=$1000]
+.segmentdef Data [startAfter="Code"]
+.segment Data
+d: .byte 1
+.segment Code
+ nop
+ nop
+.segment Default
+*=$3000
+.word d
+--> prg: 00300210
+
+=== sa4
+.segmentdef Data [startAfter="Nope"]
+.segment Data
+d: .byte 1
+.segment Default
+*=$3000
+.word d
+--> error UnknownSegment | Unknown segment 'Nope'
+
+=== sa5
+.segmentdef Code [start=$1000]
+.segmentdef Data [startAfter="Code"]
+.segment Data
+d: .byte 1
+.segment Default
+*=$3000
+.word d
+--> prg: 00300010
+
+=== sa6
+.segmentdef Data [startAfter="Default"]
+*=$3000
+ nop
+.segment Data
+d: .byte 1
+.segment Default
+.word d
+--> prg: 0030ea0330
+
+=== sa7
+.segmentdef A [start=$1000]
+.segmentdef B [startAfter="A"]
+.segmentdef C [startAfter="B"]
+.segment C
+c: nop
+.segment B
+b: nop
+ nop
+.segment A
+ nop
+.segment Default
+*=$3000
+.word b,c
+--> prg: 003001100310
+
+=== sa8
+.segmentdef Code [start=$1000,virtual]
+.segmentdef Data [startAfter="Code",virtual]
+.segment Code
+ nop
+.segment Data
+d: .byte 1
+.segment Default
+*=$3000
+.word d
+--> prg: 00300110
+
+=== abs_null
+*=$1000
+.struct P {x,y}
+.var p=P(1,2)
+ lda p.z
+--> error UnknownMember | Variable 'z' not present on value of type 'struct'
+
+=== align_plain
+*=$1005
+ nop
+.align $10
+ rts
+--> prg: 0510ea0000000000000000000060
+
+=== align_pseudo
+*=$1005
+.pseudopc $2003 {
+ nop
+.align $10
+ rts
+}
+--> prg: 0510ea00000000000000000000000060
+
+=== basicup5
+BasicUpstart2(start)
+start: inc $d020
+ jmp start
+--> prg: 01080b080a009e3230363200000000ee20d04c0e08
+
+=== bigint
+*=$1000
+.dword $ffffffff, 4294967295, -1
+--> prg: 0010ffffffffffffffffffffffff
+
+=== branch_far_2
+*=$1000
+ bne *+200
+--> error BranchOutOfRange | relative address is illegal (jump distance is too far: 198).
+
+=== brk_imm
+*=$1000
+ brk
+ .byte 0
+--> prg: 00100000
+
+=== bytelist
+*=$1000
+.var l=List().add(1,2,3)
+.byte l
+--> error TypeMismatch | Can't get a double representation from a value of type List
+
+=== char
+*=$1000
+.byte 'a', 'A', '@'
+ lda #'z'
+--> prg: 0010014100a91a
+
+=== cmp_str_2
+*=$1000
+.byte 5, "A"
+--> error TypeMismatch | Can't get a double representation from a value of type String
+
+=== default_pc
+lab: nop
+ jmp lab
+--> prg: 0020ea4c0020
+
+=== dup_const
+.const A=1
+.const A=2
+*=$1000
+.byte A
+--> error DuplicateSymbol | The symbol 'A' is already defined
+
+=== dup_label
+*=$1000
+foo: nop
+foo: rts
+ jmp foo
+--> error DuplicateSymbol | The symbol 'foo' is already defined
+
+=== fillword
+*=$1000
+.fillword 3,i*$101
+.lohifill 4,i*$101
+--> prg: 00100000010102020001020300010203
+
+=== func_argc
+.function f(a,b) { .return a+1 }
+*=$1000
+.byte f(1)
+--> error InvalidArgumentCount | Invalid number of arguments for function 'f'
+
+=== fwd_zp
+*=$1000
+ lda foo
+ sta foo+1
+.label foo=$20
+--> prg: 0010ad20008d2100
+
+=== hexneg
+.print toHexString(-1)
+.print toBinaryString(-2)
+.print toIntString(5,3)
+.print toHexString(10,4)
+*=$1000
+.text toHexString(-1)
+.text toIntString(5,3)
+.text toHexString(10,4)
+--> prg: 00100606060606060606060606060606060620203530303001
+
+=== ht_keys
+*=$1000
+.var h=Hashtable()
+.for (var i=0;i<12;i++) .eval h.put("k"+i,i)
+.var k=h.keys()
+.for (var i=0;i<k.size();i++) .byte h.get(k.get(i))
+--> prg: 00100001020304050b060a070809
+
+=== ifstr
+*=$1000
+.if ("a"=="a") .byte 1
+.byte "abc".size(), "abc".charAt(1)
+.text "abc".substring(1,2)
+--> prg: 001001030202
+
+=== illegal2
+*=$1000
+ slo $10
+ lax #1
+ lax $10,y
+ sax $10,y
+ ahx ($10),y
+ shx $1000,y
+ shy $1000,x
+ tas $1000,y
+ las $1000,y
+ xaa #1
+ anc #1
+ alr #1
+ arr #1
+ axs #1
+ nop $10
+ nop $1000,x
+ isc $1000
+--> prg: 00100710ab01b710971093109e00109c00109b0010bb00108b010b014b016b01cb0104101c0010ef0010
+
+=== imm_neg
+*=$1000
+ lda #-1
+--> prg: 0010a9ff
+
+=== imm_null
+*=$1000
+.var l=List()
+ lda #l.get(5)
+--> error IndexOutOfBounds | Index out of bound : 5
+
+=== imm_range
+*=$1000
+ lda #$1234
+--> prg: 0010a934
+
+=== imm_string
+*=$1000
+ lda #"foo"
+--> error TypeMismatch | The value of a Command Argument Value must be an integer. This expression returns a value of type 'String'
+
+=== import_missing
+*=$1000
+.import binary "nope.bin"
+--> error FileRead | Can't open file 'nope.bin'
+
+=== jmpzp
+*=$1000
+ jmp $10
+ jsr $10
+ lda $10,y
+ ldx $10,x
+--> error InvalidAddressingMode | invalid adressingmode. 'ldx' doesn't support ABSOLUTEX mode
+
+=== jmpzp2
+*=$1000
+ jmp $10
+ jsr $10
+ lda $10,y
+--> prg: 00104c1000201000b91000
+
+=== list_oob
+*=$1000
+.var l=List().add(1)
+.byte l.get(5)
+--> error IndexOutOfBounds | Index out of bound : 5
+
+=== lohi_prec
+*=$1000
+.byte <$1234+1, >$12ff+1, <$1234*2
+--> prg: 0010351368
+
+=== macro_argc
+.macro M(a,b) {
+ lda #a
+ sta b
+}
+*=$1000
+ M(1)
+--> error InvalidArgumentCount | Invalid number of arguments for macro
+
+=== modulo_shift_prec
+*=$1000
+.word 1+2<<3, 6&3==3 ? 1 : 0
+--> error TypeMismatch | Can't get a double representation from a value of type boolean
+
+=== multilabel
+*=$1000
+!: dex
+ bne !-
+ beq !+
+ nop
+!: rts
+!l: dey
+ bne !l-
+--> prg: 0010cad0fdf001ea6088d0fd
+
+=== numstr
+*=$1000
+.text ""+1.5
+.text ""+3/2
+.text ""+4/2
+.text ""+(1/3)
+.text ""+true
+--> prg: 0010312e35312e3532302e3333333333333333333333333333333314121505
+
+=== oscillate
+*=$1000
+.if (end < $1010) { .fill 32,1 }
+end: rts
+--> error NonConvergent | The condition must be able to evaluate in first parse
+
+=== overlap
+*=$1000 "a"
+.fill 16,1
+*=$1008 "b"
+.fill 16,2
+--> error SegmentOverlap | In segment 'Default' the memoryblock 'a' ($1000-$100f) overlaps 'b' ($1008-$1017)
+
+=== pc_overflow
+*=$fff0
+.fill 32,1
+--> prg: f0ff0101010101010101010101010101010101010101010101010101010101010101
+
+=== pseudoc
+.pseudocommand mov s:d {
+ lda s
+ sta d
+}
+*=$1000
+ mov #5:$d020
+ mov $10,x:$2000,y
+ :mov ($10),y:$2000
+--> prg: 0010a9058d20d0b510990020b1108d0020
+
+=== pseudoc16
+.function hi(a) {
+ .if (a.getType()==AT_IMMEDIATE) .return CmdArgument(a.getType(), >a.getValue())
+ .return CmdArgument(a.getType(), a.getValue()+1)
+}
+.pseudocommand mov16 s:d {
+ lda s
+ sta d
+ lda hi(s)
+ sta hi(d)
+}
+*=$1000
+ mov16 #$1234:$20
+ mov16 $30:$4000
+--> prg: 0010a9348520a9128521a5308d0040a5318d0140
+
+=== round
+*=$1000
+.byte round(2.5), round(-2.5), floor(-1.5), ceil(1.2), mod(-7,3), signum(-3), abs(-3)
+--> prg: 001003fefe02ffff03
+
+=== scope_shadow
+*=$1000
+.var x=1
+{ .var x=2
+ .byte x }
+.byte x
+--> prg: 00100201
+
+=== segdef_unknown
+.segmentdef Code [start=$1000, bogus=3]
+.segment Code
+ nop
+--> error UnknownParameter | Unknown parameter
+
+=== segmax
+.segmentdef Code [start=$1000, max=$1003]
+.segment Code
+ .fill 16,0
+--> error SegmentBounds | In segment 'Code' the memoryblock 'Code' ($1000-$100f) is out of segment bounds ($0000-$1003).
+
+=== shift32
+*=$1000
+.dword 1<<33
+.dword -1>>4
+.dword $80000000>>4
+--> prg: 001000000000ffffffff00000008
+
+=== sine
+*=$1000
+.fill 256, round(127.5+127.5*sin(toRadians(i*360/256)))
+.fill 256, 127.5+127.5*sin(i*2*PI/256)
+--> prg: 0010808386898c8f9295989b9ea2a5a7aaadb0b3b6b9bcbec1c4c6c9cbced0d3d5d7dadcdee0e2e4e6e8eaebedeef0f1f3f4f5f6f8f9fafafbfcfdfdfefefefffffffffffffffefefefdfdfcfbfafaf9f8f6f5f4f3f1f0eeedebeae8e6e4e2e0dedcdad7d5d3d0cecbc9c6c4c1bebcb9b6b3b0adaaa7a5a29e9b9895928f8c898683807c797673706d6a6764615d5a5855524f4c494643413e3b393634312f2c2a282523211f1d1b1917151412110f0e0c0b0a090706050504030202010101000000000000000101010202030405050607090a0b0c0e0f1112141517191b1d1f212325282a2c2f313436393b3e414346494c4f5255585a5d6164676a6d707376797c7f8285888b8f9295989b9ea1a4a7aaadb0b3b6b8bbbec1c3c6c8cbcdd0d2d5d7d9dbdde0e2e4e5e7e9ebeceeeff1f2f4f5f6f7f8f9fafbfbfcfdfdfefefefefefffefefefefefdfdfcfbfbfaf9f8f7f6f5f4f2f1efeeecebe9e7e5e4e2e0dddbd9d7d5d2d0cdcbc8c6c3c1bebbb8b6b3b0adaaa7a4a19e9b9895928f8b8885827f7c7976736f6c696663605d5a5754514e4b484643403d3b383633312e2c29272523211e1c1a1917151312100f0d0c0a0908070605040303020101000000000000000000000001010203030405060708090a0c0d0f1012131517191a1c1e21232527292c2e313336383b3d404346484b4e5154575a5d606366696c6f7376797c
+
+=== struct_argc
+.struct P {x,y}
+*=$1000
+.var p=P(1)
+.byte p.x
+--> error InvalidArgumentCount | Invalid number of arguments for struct constructor
+
+=== text_enc
+*=$1000
+.text "Hello [World] @ {|}~_^"
+.encoding "screencode_upper"
+.text "HELLO [W] _^"
+.encoding "petscii_mixed"
+.text "Hello [W] _^"
+.encoding "petscii_upper"
+.text "HELLO hello _^"
+.encoding "ascii"
+.text "Hello"
+--> prg: 001048050c0c0f201b570f120c041d2000207b7c7d7e5f5e08050c0c0f201b171d205f5ec8454c4c4f205bd75d205f5e48454c4c4f2068656c6c6f205f5e48656c6c6f
+
+=== undefined_var
+*=$1000
+.eval foo = 5
+.byte foo
+--> error UnknownSymbol | Unknown symbol 'foo'
+
+=== unknown_seg
+.segment Foo
+ nop
+--> error UnknownSegment | Undefined segment 'Foo'
+
+=== unterminated
+*=$1000
+.fill 5
+--> error Syntax | Comma seperator expected
+
+=== varredecl
+*=$1000
+.var x=1
+.var x=2
+.byte x
+--> error DuplicateSymbol | The symbol 'x' is already defined
+
+=== while
+*=$1000
+.var i=0
+.while(i++<4) { .byte i }
+--> prg: 001001020304
+
+=== back_zp
+*=$20 virtual
+zp: .byte 0
+*=$1000
+ lda zp
+--> prg: 0010a520
+
+=== byte_float
+*=$1000
+.byte 255.9, 256, -129
+--> prg: 0010ff007f
+
+=== eqprec
+*=$1000
+.if (6&3==2) .byte 1
+.byte 9
+--> error TypeMismatch | Can't get a double representation from a value of type boolean
+
+=== fwd_label_zp
+*=$1000
+ lda foo
+.label foo=$20
+--> prg: 0010ad2000
+
+=== fwd_zp_block
+*=$1000
+ lda zp
+ rts
+*=$20 virtual
+zp: .byte 0
+--> prg: 0010ad200060
+
+=== gap
+*=$1000
+ nop
+*=$1000
+ rts
+--> error SegmentOverlap | In segment 'Default' the memoryblock 'Unnamed' ($1000-$1000) overlaps 'Unnamed' ($1000-$1000)
+
+=== importtxt
+*=$1000
+.import source "none.asm"
+--> error FileRead | Can't open file: none.asm
+
+=== kick_break
+*=$1000
+.break "if x==1"
+ nop
+--> prg: 0010ea
+
+=== list_print
+*=$1000
+.text ""+List().add(1,2.5)
+--> prg: 00101b312c322e351d
+
+=== lock
+*=$1000
+.const l=List().add(1).lock()
+.eval l.add(2)
+.byte l.size()
+--> error LockedCollection | You can't modify a locked value
+
+=== modn
+*=$1000
+.byte mod(7,3), 7-3*2
+.word 1+2<<3, 6&3
+--> prg: 0010010118000200
+
+=== mov_ind
+.pseudocommand mov s:d {
+ lda s
+ sta d
+}
+*=$1000
+ mov ($10),y:$2000
+--> prg: 0010b1108d0020
+
+=== mov_ind_colon
+.pseudocommand mov s:d {
+ lda s
+ sta d
+}
+*=$1000
+ :mov ($10),y:$2000
+--> prg: 0010b1108d0020
+
+=== mov_paren
+.pseudocommand mov s:d {
+ lda s
+ sta d
+}
+*=$1000
+ mov (1+2)*2:$2000
+--> prg: 0010a5068d0020
+
+=== neg_div
+*=$1000
+.byte -7/2, 7/2
+.word -1.5, 1.9
+--> prg: 0010fd03ffff0100
+
+=== pseudopc_align2
+*=$1001
+.pseudopc $00f0 {
+.align $100
+x: nop
+ jmp x
+}
+--> prg: 011000000000000000000000000000000000ea4c0001
+
+=== seg_after2
+.segmentdef Code [start=$1000]
+.segmentdef Data [startAfter="Code"]
+.segment Code
+ lda d
+ rts
+.segment Data
+d: .byte 1
+.segment Default
+*=$3000
+ .word d
+--> prg: 00300410
+
+=== seg_bracket
+.segment Code [start=$1000]
+d: nop
+.segment Default
+*=$3000
+ .word d
+--> prg: 00300010
+
+=== seg_min
+.segmentdef D [min=$1000,max=$10ff,fill]
+.segment D
+*=$1010
+d: .byte 1
+.segment Default
+*=$3000
+ .word d
+--> prg: 00301010
+
+=== seg_nostart
+.segmentdef Data
+.segment Data
+d: .byte 1
+.segment Default
+*=$3000
+ .word d
+--> prg: 00300020
+
+=== shl32
+*=$1000
+.dword 1<<33, 1<<31, 1<<-1
+.dword -1>>4
+.dword $80000000>>4
+.dword $ffffffff+1
+--> prg: 0010000000000000008000000000ffffffff0000000800000000
+
+=== strcmp
+*=$1000
+.if ("abc".charAt(0)=='a') .byte 1
+.byte 2
+--> prg: 00100102
+
+=== typo_assign
+*=$1000
+.var count=1
+.eval cuont=5
+.byte count
+--> error UnknownSymbol | Unknown symbol 'cuont'
+
+=== undefined_macro_arg
+*=$1000
+.macro M(a) { .byte a }
+ M(1,2)
+--> error InvalidArgumentCount | Invalid number of arguments for macro
+
+=== exported_function_sees_outer_namespace
+.var v=1
+.namespace M { .var v=2
+  .namespace N { .function @get() { .return v } }
+}
+.byte get()
+--> prg: 002002
+
+=== list_size_after_forward_reference
+.var xs=List(later)
+ lda xs.size()
+.label later=2
+--> prg: 0020ad0200
+
+=== list_of_forward_reference_has_known_size
+.var l=List().add(i)
+ lda l.size()
+.label i=0
+--> prg: 0020a501
+
+=== compound_assignment_forward_value
+.var v=n
+ lda [v+=1]
+.label n=10
+--> prg: 0020ad0b00
+
+=== virtual_fill_segment_writes_nothing
+.segmentdef A [virtual,min=$1000,max=$1002,fill]
+.segmentdef B [start=$1000]
+.file [name="x.prg",segments="B"]
+.segment A
+.segment B
+.byte 2
+--> x.prg: 001002
+
+=== virtual_segment_outside_bounds
+.segmentdef A [virtual,min=$1000,max=$1002,fill]
+.segmentdef B [start=$1000]
+.file [name="x.prg",segments="A,B"]
+.segment A
+ nop
+.segment B
+.byte 2
+--> error SegmentBounds | In segment 'A' the memoryblock 'A' ($2000-$2000) is out of segment bounds ($1000-$1002).
+
+=== start_after_ignores_fill
+.segmentdef A [start=$1000,min=$1000,max=$1002,fill]
+.segmentdef B [startAfter="A"]
+.file [name="x.prg",segments="B"]
+.segment A
+.byte 1
+.segment B
+.byte 2
+--> x.prg: 011002
+
+=== scope_of_ended_function
+.function f() {
+ .namespace a { .label x=1 }
+ .return List().add(a)
+}
+.function g(l) {
+ .namespace b { .label x=2 }
+ .return l.get(0).x
+}
+.byte g(f())
+--> error ExpiredScope | Invalid directive
+
+=== print_side_effect_reaches_constant
+.var n=0
+.print n++
+.const count=n
+.byte count
+--> prg: 002001
+
+=== print_side_effect_reaches_label
+.var n=0
+.print n++
+l: .fill n,0
+.byte n
+--> prg: 00200001
+
+=== assert_side_effect
+.var n=0
+.assert "a",n++,0
+.byte n
+--> prg: 002001
+
+=== assert_block_with_forward_label
+.assert "branch", { bne next
+ next: rts }, { .byte $d0,0,$60 }
+.byte 1
+--> prg: 002001
+
+=== assert_block_with_absolute_forward_label
+.assert "b", { jmp next
+ nop
+ next: rts }, { .byte $4c,$04,$20,$ea,$60 }
+.byte 1
+--> prg: 002001
+
+=== hashtable_with_colliding_keys
+.var k=Hashtable().put("q",0,"a",0,"ab",0,"bc",0,"cd",0,"de",0,"ef",0,"fg",0,"gh",0).keys()
+.for(var i=0;i<k.size();i++) .text k.get(i)+","
+--> prg: 0020012c01022c02032c03042c04052c05062c06072c07082c112c
+
+=== segment_block_name_constant
+.file [name="x.prg",segments="A"]
+.segmentdef A [start=$4000]
+.segment A RTS
+.byte 1
+--> x.prg: 004001
+
+=== segment_followed_by_instruction
+.file [name="x.prg",segments="A"]
+.segmentdef A [start=$4000]
+.segment A rts
+.byte 1
+--> error UnknownSymbol | Unknown symbol 'rts'
+
+=== mode sty $1234,x
+*=$1000
+ sty $1234,x
+--> error InvalidAddressingMode | invalid adressingmode. 'sty' doesn't support ABSOLUTEX mode
+
+=== mode stx $1234,y
+*=$1000
+ stx $1234,y
+--> error InvalidAddressingMode | invalid adressingmode. 'stx' doesn't support ABSOLUTEY mode
+
+=== mode lda ($1234),y
+*=$1000
+ lda ($1234),y
+--> prg: 0010b134
+
+=== mode lda ($1234,x)
+*=$1000
+ lda ($1234,x)
+--> error InvalidAddressingMode | invalid adressingmode. 'lda' doesn't support INDIRECTX mode
+
+=== mode lda ($ff,x)
+*=$1000
+ lda ($ff,x)
+--> prg: 0010a1ff
+
+=== mode sty $ff,x
+*=$1000
+ sty $ff,x
+--> prg: 001094ff
+
+=== mode stx $ff,y
+*=$1000
+ stx $ff,y
+--> prg: 001096ff
+
+=== mode sty later,x
+*=$1000
+ sty later,x
+.label later=$42
+--> error InvalidAddressingMode | invalid adressingmode. 'sty' doesn't support ABSOLUTEX mode
+
+=== mode sty.zp later,x
+*=$1000
+ sty.zp later,x
+.label later=$42
+--> prg: 00109442
+
+=== mode lda (later,x)
+*=$1000
+ lda (later,x)
+.label later=$42
+--> error InvalidAddressingMode | invalid adressingmode. 'lda' doesn't support INDIRECTX mode
+
+=== mode lda.zp (later,x)
+*=$1000
+ lda.zp (later,x)
+.label later=$42
+--> prg: 0010a142
+
+=== mode lda (later),y
+*=$1000
+ lda (later),y
+.label later=$42
+--> prg: 0010b142
+
+=== mode lda -1
+*=$1000
+ lda -1
+--> prg: 0010a5ff
+
+=== mode lda $42,y
+*=$1000
+ lda $42,y
+--> prg: 0010b94200
+
+=== mode lda.zp ($1234,x)
+*=$1000
+ lda.zp ($1234,x)
+--> prg: 0010a134
+
+=== mode lda.abs ($42,x)
+*=$1000
+ lda.abs ($42,x)
+--> error InvalidAddressingMode | invalid adressingmode. 'lda' doesn't support INDIRECTX mode
+
+=== mode lda.zp ($42),y
+*=$1000
+ lda.zp ($42),y
+--> error InvalidAddressingMode | Cannot force zeropage mode on an argument of type indirectZeropageY
+
+=== mode lda.zp #$42
+*=$1000
+ lda.zp #$42
+--> error InvalidAddressingMode | Cannot force zeropage mode on an argument of type immediate
+
+=== mode lda.absx $1234
+*=$1000
+ lda.absx $1234
+--> prg: 0010bd3412
+
+=== mode lda.absy $42
+*=$1000
+ lda.absy $42
+--> prg: 0010b94200
+
+=== mode lda.zpx $1234
+*=$1000
+ lda.zpx $1234
+--> prg: 0010b534
+
+=== mode ldx.zpy $1234
+*=$1000
+ ldx.zpy $1234
+--> prg: 0010b634
+
+=== mode bne $1005,x
+*=$1000
+ bne $1005,x
+--> error InvalidAddressingMode | invalid adressingmode. 'bne' doesn't support ABSOLUTEX mode
+
+=== mode bne #$1005
+*=$1000
+ bne #$1005
+--> error InvalidAddressingMode | invalid adressingmode. 'bne' doesn't support IMMEDIATE mode
+
+=== mode bne ($1005)
+*=$1000
+ bne ($1005)
+--> error InvalidAddressingMode | invalid adressingmode. 'bne' doesn't support INDIRECT mode
+
+=== mode bne ($1005,x)
+*=$1000
+ bne ($1005,x)
+--> error InvalidAddressingMode | invalid adressingmode. 'bne' doesn't support INDIRECTX mode
+
+=== mode bne ($1005),y
+*=$1000
+ bne ($1005),y
+--> error InvalidAddressingMode | invalid adressingmode. 'bne' doesn't support IZEROPAGEY mode
+
+=== mode bne $1005,y
+*=$1000
+ bne $1005,y
+--> error InvalidAddressingMode | invalid adressingmode. 'bne' doesn't support ABSOLUTEY mode
+
+=== mode bne $1005
+*=$1000
+ bne $1005
+--> prg: 0010d003
+
+=== mode bne.abs $1005
+*=$1000
+ bne.abs $1005
+--> error InvalidAddressingMode | invalid adressingmode. 'bne' doesn't support ABSOLUTE mode
+
+=== mode bne.zp $1005
+*=$1000
+ bne.zp $1005
+--> error InvalidAddressingMode | 'bne' does not support mode 'zeropage'
+
+=== mode bne $0002
+*=$fffe
+ bne $0002
+--> error BranchOutOfRange | relative address is illegal (jump distance is too far: -65534).
+
+=== mode bne $fffe
+*=$0002
+ bne $fffe
+--> error BranchOutOfRange | relative address is illegal (jump distance is too far: 65530).
+
+=== nested_pseudopc_in_expected_error
+*=$1000
+.pseudopc $80 {
+    .asserterror "inner", { .error "hidden" }
+    .asserterror "still locked", { .pseudopc $90 { nop } }
+}
+.byte 4
+--> prg: 001004
+
+=== overflow branch opcode constants
+*=$1000
+.byte BVC_REL,BVS_REL
+--> prg: 00105070
+
+=== list set index type
+*=$1000
+.eval List(1).set("0",3)
+--> error TypeMismatch | Can't get a double representation from a value of type String
+
+=== list addAll type
+*=$1000
+.eval List().addAll(1)
+--> error TypeMismatch | Can't get a list from value of type number
+
+=== command tag type
+*=$1000
+.eval CmdArgument("0",1)
+--> error TypeMismatch | Can't get a double representation from a value of type String
+
+=== odd hashtable arguments
+*=$1000
+.eval Hashtable().put(1,2,3)
+--> error InvalidArgumentCount | Missing value in key-value pair for hash table
+
+=== locked receiver before argument type
+*=$1000
+.eval List().lock().addAll(1)
+--> error LockedCollection | You can't modify a locked value
+
+=== variadic and list arguments
+*=$1000
+.byte List().addAll(List().add(1,2)).size()
+--> prg: 001002
+
+=== public script addressing tags
+*=$1000
+.dword AT_NONE,AT_IMMEDIATE,AT_ABSOLUTE,AT_ABSOLUTEX,AT_ABSOLUTEY,AT_INDIRECT,AT_IZEROPAGEX,AT_IZEROPAGEY
+--> prg: 00100000000001000000fffffffffefffffffdfffffffcffffff0500000006000000
+
+=== parsed command argument tags
+*=$1000
+.pseudocommand test a { .byte a.getType() }
+test
+test #1
+test $42
+test $42,x
+test $42,y
+test ($42)
+test ($42,x)
+test ($42),y
+--> prg: 00100001fffefdfcfb06
+
+=== explicitly sized command arguments
+*=$1000
+lda CmdArgument(AT_ZEROPAGE,$1234)
+lda CmdArgument(AT_IZEROPAGEX,$1234)
+lda CmdArgument(AT_IZEROPAGEY,42)
+lda CmdArgument(7,42)
+lda CmdArgument(8,42)
+lda CmdArgument(9,42)
+jmp CmdArgument(10,42)
+--> prg: 0010a534a134b12aad2a00bd2a00b92a006c2a00
+
+=== relative command tag
+*=$1000
+bne CmdArgument(11,*+2)
+--> prg: 0010d000
+
+=== opcode constant suffixes
+*=$1000
+.byte LDA_IMM,LDA_ZP,LDA_ZPX,LDA_ABS,LDA_ABSX,LDA_ABSY,JMP_IND,LDA_IZPX,LDA_IZPY,BNE_REL,RTS
+--> prg: 0010a9a5b5adbdb96ca1b1d060
+
+=== cpu selection accepts an unevaluated identifier
+*=$1000
+.cpu _6502
+.byte 42
+--> prg: 00102a
+
+=== segment flag type
+*=$1000
+.segmentdef Test [fill=42]
+--> error TypeMismatch | Can't get a boolean representation from a value of type number
+
+=== zero segment alignment
+*=$1000
+.segmentdef Test [align=0]
+--> error InvalidAlignment | Invalid align value: 0
+
+=== segment-only parameter on file
+*=$1000
+.file [name="x.prg",start=$1000]
+--> error UnknownParameter | Unknown parameter
+
+=== file-only parameter on segment
+*=$1000
+.segmentdef Test [name="test"]
+--> error UnknownParameter | Unknown parameter
+
+=== operator UnaryOp Neg
+*=$1000
+.byte -3+5
+--> prg: 001002
+
+=== operator UnaryOp BitNot
+*=$1000
+.byte ~1+3
+--> prg: 001001
+
+=== operator UnaryOp LogNot
+*=$1000
+.byte !(1==2) && true ? 7 : 9
+--> prg: 001007
+
+=== operator UnaryOp LowByte
+*=$1000
+.byte <$10fe+3
+--> prg: 001001
+
+=== operator UnaryOp HighByte
+*=$1000
+.byte >$10fe+3
+--> prg: 001011
+
+=== operator BinaryOp Add
+*=$1000
+.byte 2+3*4
+--> prg: 00100e
+
+=== operator BinaryOp Sub
+*=$1000
+.byte 16-3*4
+--> prg: 001004
+
+=== operator BinaryOp Mul
+*=$1000
+.byte 2+3*4
+--> prg: 00100e
+
+=== operator BinaryOp Div
+*=$1000
+.byte 2+12/3
+--> prg: 001006
+
+=== operator BinaryOp Shl
+*=$1000
+.byte 1<<2+1
+--> prg: 001008
+
+=== operator BinaryOp Shr
+*=$1000
+.byte 32>>1+1
+--> prg: 001008
+
+=== operator BinaryOp BitAnd
+*=$1000
+.byte 1|2&4
+--> prg: 001001
+
+=== operator BinaryOp BitOr
+*=$1000
+.byte 1|2&4
+--> prg: 001001
+
+=== operator BinaryOp BitXor
+*=$1000
+.byte 2^3&1
+--> prg: 001003
+
+=== operator BinaryOp Eq
+*=$1000
+.byte 1+2==3 ? 5 : 6
+--> prg: 001005
+
+=== operator BinaryOp Ne
+*=$1000
+.byte 1+2!=3 ? 5 : 6
+--> prg: 001006
+
+=== operator BinaryOp Lt
+*=$1000
+.byte 1<2+3 ? 5 : 6
+--> prg: 001005
+
+=== operator BinaryOp Le
+*=$1000
+.byte 5<=2+3 ? 5 : 6
+--> prg: 001005
+
+=== operator BinaryOp Gt
+*=$1000
+.byte 4>2+3 ? 5 : 6
+--> prg: 001006
+
+=== operator BinaryOp Ge
+*=$1000
+.byte 5>=2+3 ? 5 : 6
+--> prg: 001005
+
+=== operator BinaryOp LogAnd
+*=$1000
+.byte true || false && false ? 1 : 0
+--> prg: 001001
+
+=== operator BinaryOp LogOr
+*=$1000
+.byte true || false && false ? 1 : 0
+--> prg: 001001
+
+=== operator AssignOp Set
+*=$1000
+.var x=12
+.eval x = 1+2
+.byte x
+--> prg: 001003
+
+=== operator AssignOp Add
+*=$1000
+.var x=12
+.eval x += 1+2
+.byte x
+--> prg: 00100f
+
+=== operator AssignOp Sub
+*=$1000
+.var x=12
+.eval x -= 1+2
+.byte x
+--> prg: 001009
+
+=== operator AssignOp Mul
+*=$1000
+.var x=12
+.eval x *= 1+2
+.byte x
+--> prg: 001024
+
+=== operator AssignOp Div
+*=$1000
+.var x=12
+.eval x /= 1+2
+.byte x
+--> prg: 001004
+
+=== operator UnaryOp Pos
+*=$1000
+.byte +3*2
+--> prg: 001006 | rejected: Syntax error
+
+=== operator BinaryOp Mod
+*=$1000
+.byte 1+7 % 4
+--> prg: 001004 | rejected: Syntax error
+
+=== operator AssignOp Mod
+*=$1000
+.var x=12
+.eval x %= 1+2
+.byte x
+--> prg: 001000 | rejected: Syntax error
+
+=== operator AssignOp BitAnd
+*=$1000
+.var x=12
+.eval x &= 1+2
+.byte x
+--> prg: 001000 | rejected: Syntax error
+
+=== operator AssignOp BitOr
+*=$1000
+.var x=12
+.eval x |= 1+2
+.byte x
+--> prg: 00100f | rejected: Syntax error
+
+=== operator AssignOp BitXor
+*=$1000
+.var x=12
+.eval x ^= 1+2
+.byte x
+--> prg: 00100f | rejected: Syntax error
+
+=== operator AssignOp Shl
+*=$1000
+.var x=12
+.eval x <<= 1+2
+.byte x
+--> prg: 001060 | rejected: Syntax error
+
+=== operator AssignOp Shr
+*=$1000
+.var x=12
+.eval x >>= 1+2
+.byte x
+--> prg: 001001 | rejected: Syntax error
+
+=== binary literal after modulo lexer change
+*=$1000
+.byte %101010
+--> prg: 00102a
+
+=== nested conditional
+*=$1000
+.byte true ? 1 : false ? 2 : 3
+--> prg: 001001
+
+=== prefix and postfix increments and decrements
+*=$1000
+.var x=2
+.byte x++,++x,x--,--x
+--> prg: 001002040402 | rejected: Syntax error
+
+=== character text concatenation
+*=$1000
+.text ""+'a'+"z".charAt(0)
+--> prg: 0010011a
+
+=== character numeric conversion
+*=$1000
+.byte 'a','b'+1, 'a'==1?1:0,'a'=='a'?1:0
+--> prg: 001001030101
+
+=== character then change encoding
+*=$1000
+.var v='a'
+.encoding "ascii"
+.byte v
+.text v
+--> prg: 00100161
+
+=== character utf16
+*=$1000
+.byte "a😀b".size(),"a😀b".charAt(3),"😀".charAt(0),"😀".charAt(1)
+.text "😀"
+--> prg: 001004023d003d00
+
+=== character substring
+*=$1000
+.text "a😀b".substring(1,3)
+--> prg: 00103d00
+
+=== character petscii
+*=$1000
+.encoding "petscii_upper"
+.byte 'a','Z'
+.text "abc".charAt(1)
+--> prg: 0010615a62
+
+=== numeric divide
+*=$1000
+.dword 1/0,0/0,-1/0
+--> prg: 0010ffffffff0000000000000000
+
+=== numeric mod zero
+*=$1000
+.byte mod(4,0)
+--> error Arithmetic | The second argument of the mod function can't be zero
+
+=== numeric shifts
+*=$1000
+.dword 1<<32,1<<33,1<<-1,-1>>1,1<<31,8>>-1
+--> prg: 0010000000000000000000000000ffffffff0000008000000000
+
+=== numeric limits
+*=$1000
+.dword 2147483648,4294967295,$ffffffff,-2147483649
+--> prg: 001000000080ffffffffffffffffffffff7f
+
+=== numeric mod
+*=$1000
+.byte mod(-7,3),mod(7,-3),mod(-7,-3),mod(3.5,2)*10
+--> prg: 0010ff01ff0a
+
+=== numeric round
+*=$1000
+.byte round(-1.5),round(1.5),round(-0.5),round(-1.51)
+--> prg: 0010ff0200fe
+
+=== numeric format
+*=$1000
+.text ""+(1/0)+","+(0/0)+","+(-1/0)
+--> prg: 0010490e06090e0914192c4e014e2c2d490e06090e091419
+
+=== numeric shift sign
+*=$1000
+.byte (1<<31)<0?1:0, (1<<32)==1?1:0, (1<<63)<0?1:0
+--> prg: 0010000001
+
+=== numeric truncated modulus
+*=$1000
+.byte mod(7.9,2.9)*10,mod(-2.2,3.8)*10,mod(4294967296,3)
+--> prg: 00100aec01
+
+=== numeric fractional divisor
+*=$1000
+.byte mod(2,0.9)
+--> error Arithmetic | The second argument of the mod function can't be zero
+
+=== numeric wrap shifts
+*=$1000
+.dword (1<<63)>>63,(1<<63)>>32,1<<64,1<<65
+--> prg: 0010ffffffff000000800100000002000000
+
+=== numeric nan
+*=$1000
+.byte (0/0)==(0/0)?1:0,min(4,0/0),max(0/0,3),round(0/0)
+--> prg: 001000000000
+
+=== fill grouped
+*=$1000
+.fill 4,[i,i+10]
+--> prg: 0010000a010b020c030d
+
+=== fillword grouped
+*=$1000
+.fillword 3,[i,i+256]
+--> prg: 0010000000010100010102000201
+
+=== forward zp
+*=$1000
+lda reg
+sta reg+1,x
+*=$10 virtual
+.zp { reg: .byte 0 }
+--> prg: 0010a5109511
+
+=== new memory block
+*=$1000
+.byte 1
+.memblock "data"
+.byte 2
+--> prg: 00100102
+
+=== BasicUpstart segment
+.segment Code [start=$0810,modify="BasicUpstart",_start=$0810,outPrg="x.prg"]
+nop
+--> x.prg: 01080b080a009e32303634000000000000ea
+
+=== BasicUpstart file
+.segment Code [start=$0810]
+nop
+.file [name="x.prg",segments="Code",modify="BasicUpstart",_start=$0810]
+--> x.prg: 01080b080a009e32303634000000000000ea
+
+=== cmos implied
+*=$1000
+.cpu _65c02
+inc
+dec
+phx
+phy
+plx
+ply
+stp
+wai
+--> prg: 00101a3ada5afa7adbcb
+
+=== cmos indirect
+*=$1000
+.cpu _65c02
+ora ($10)
+and ($10)
+eor ($10)
+adc ($10)
+sta ($10)
+lda ($10)
+cmp ($10)
+sbc ($10)
+jmp ($1234,x)
+jmp ($10,x)
+--> prg: 001012103210521072109210b210d210f2107c34127c1000
+
+=== cmos indexed
+*=$1000
+.cpu _65c02
+bit #1
+bit $10,x
+bit $1234,x
+stz $10
+stz $10,x
+stz $1234
+stz $1234,x
+trb $10
+trb $1234
+tsb $10
+tsb $1234
+bra *
+--> prg: 0010890134103c3412641074109c34129e341214101c341204100c341280fe
+
+=== cmos bits
+*=$1000
+.cpu _65c02
+rmb0 $10
+smb0 $10
+bbr0 $10,*
+bbs0 $10,*
+rmb1 $10
+smb1 $10
+bbr1 $10,*
+bbs1 $10,*
+rmb2 $10
+smb2 $10
+bbr2 $10,*
+bbs2 $10,*
+rmb3 $10
+smb3 $10
+bbr3 $10,*
+bbs3 $10,*
+rmb4 $10
+smb4 $10
+bbr4 $10,*
+bbs4 $10,*
+rmb5 $10
+smb5 $10
+bbr5 $10,*
+bbs5 $10,*
+rmb6 $10
+smb6 $10
+bbr6 $10,*
+bbs6 $10,*
+rmb7 $10
+smb7 $10
+bbr7 $10,*
+bbs7 $10,*
+--> prg: 0010071087100f10fd8f10fd171097101f10fd9f10fd2710a7102f10fdaf10fd3710b7103f10fdbf10fd4710c7104f10fdcf10fd5710d7105f10fddf10fd6710e7106f10fdef10fd7710f7107f10fdff10fd
+
+=== cpu unknown
+*=$1000
+.cpu _65C02
+nop
+--> error Syntax | Invalid cpu name.
+
+=== cpu numeric
+*=$1000
+.cpu 6502
+nop
+--> error Syntax | Token must be an identifer
+
+=== cpu legal
+*=$1000
+.cpu _6502NoIllegals
+lax $10
+--> error UnknownInstruction | Pseudo command 'lax' not defined
+
+=== cpu cmos illegal
+*=$1000
+.cpu _65c02
+slo $10
+--> error UnknownInstruction | Pseudo command 'slo' not defined
+
+=== cpu illegal mode
+*=$1000
+.cpu _6502NoIllegals
+nop #0
+--> error InvalidAddressingMode | invalid adressingmode. 'nop' doesn't support IMMEDIATE mode
+
+=== cpu cmos indirect size
+*=$1000
+.cpu _65c02
+lda ($1234)
+--> error InvalidAddressingMode | invalid adressingmode. 'lda' doesn't support INDIRECT mode
+
+=== cpu switch
+*=$1000
+.cpu _65c02
+phx
+.cpu _6502NoIllegals
+nop
+.cpu _6502
+lax $10
+--> prg: 0010daeaa710
+
+=== boolean strings
+*=$1000
+.byte "true".asBoolean()?1:0,"yes".asBoolean()?1:0,"1".asBoolean()?1:0,"TRUE".asBoolean()?1:0
+--> prg: 001001000001
+
+=== octal strings
+*=$1000
+.text toOctalString(-1)+","+toOctalString(8,3)
+--> prg: 0010313737373737373737373737373737373737373737372c303130
+
+=== command variables
+*=$1000
+.byte cmdLineVars.get("x")==null?1:0,cmdLineVars.containsKey("x")?1:0
+--> prg: 00100100
+
+=== remove chaining
+*=$1000
+.byte List().add(1,2).remove(0).get(0)
+--> prg: 001002
+
+=== shuffle permutation
+*=$1000
+.var l=List().add(1,2,3).shuffle().sort()
+.byte l.get(0),l.get(1),l.get(2)
+--> prg: 0010010203
+
+=== argument range
+*=$1000
+.byte CmdArgument(-5,1).getType(),CmdArgument(14,1).getType()
+--> prg: 0010fb0e
+
+=== argument invalid
+*=$1000
+.byte CmdArgument(15,1).getType()
+--> error InvalidAddressingMode | Invalid arg type constant
+
+=== argument negative
+*=$1000
+.byte CmdArgument(-6,1).getType()
+--> error InvalidAddressingMode | Invalid arg type constant
+
+=== createFile output
+*=$1000
+.var f=createFile("report.txt")
+.eval f.writeln("hi")
+.eval f.writeln(42)
+.byte 1
+--> prg: 001001
+--> report.txt: 68690a34320a
+
+=== LoadFile alias
+*=$1000
+.byte LoadFile("bin.dat").get(0)
+--> prg: 001001 | rejected: Unknown function 'LoadFile'
+
+=== extension if forward
+*=$1000
+.if (foo>0) .byte 1
+foo: nop
+--> prg: 001001ea | rejected: The condition must be able to evaluate in first parse
+
+=== extension fill forward
+*=$1000
+.fill end,1
+.label end=2
+--> prg: 00100101 | rejected: You must be able to determine the size argument en first pass
+
+=== extension while forward
+*=$1000
+.var n=0
+.while(n<end){ .eval n++ }
+.byte n
+.label end=2
+--> prg: 001002 | rejected: Can't evaluate condition in first pass
+
+=== extension for forward
+*=$1000
+.for(var n=0;n<end;n++) .byte n
+.label end=2
+--> prg: 00100001 | rejected: Can't evaluate condition in first pass
+
+=== extension numeric condition
+*=$1000
+.if (1) .byte 1
+--> prg: 001001 | rejected: Can't get a boolean representation from a value of type number
+
+=== extension numeric ternary
+*=$1000
+.byte 1?2:3
+--> prg: 001002 | rejected: Can't get a boolean representation from a value of type number
+
+=== extension numeric logic
+*=$1000
+.byte 1&&true?1:0
+--> prg: 001001 | rejected: Can't get a boolean representation from a value of type number
+
+=== extension directive case
+*=$1000
+.BYTE 1
+--> prg: 001001 | rejected: Invalid directive
+
+=== extension macro space
+*=$1000
+.macro foo(x) { .byte x }
+foo (3)
+--> prg: 001003 | rejected: Pseudo command 'foo' not defined
+
+=== extension macro space multiple
+*=$1000
+.macro foo(x,y) { .byte x+y }
+foo (1,2)
+--> prg: 001003 | rejected: Syntax error
+
+=== extension argument text
+*=$1000
+.byte CmdArgument(1,"a").getType()
+--> prg: 001001 | rejected: a number is not a valid value argument
+
+=== extension string trim
+*=$1000
+.byte "a".trim().size()
+--> prg: 001001 | rejected: Unknown function : trim
+
+=== extension short substring
+*=$1000
+.byte "a".substring(0).size()
+--> prg: 001001 | rejected: Invalid number of arguments : substring
+
+=== extension lookup method
+*=$1000
+.byte Hashtable().size()
+--> prg: 001000 | rejected: Unknown function : size
+
+=== extension list contains
+*=$1000
+.byte List().add(1).contains(1)?1:0
+--> prg: 001001 | rejected: Unknown function : contains
+
+=== constant forward
+*=$1000
+.const x=foo
+.byte x
+foo: nop
+--> prg: 001001ea
+
+=== postfix expression
+*=$1000
+.var x=1
+.byte x++,x
+--> prg: 00100102
+
+=== forward operand type known
+*=$1000
+.pseudocommand load arg {
+.if (arg.getType()==AT_IMMEDIATE) lda arg
+}
+load #<later
+later: nop
+--> prg: 0010a902ea
+
+=== forward operand construction
+*=$1000
+.pseudocommand load arg {
+.if (arg.getType()==AT_IMMEDIATE) lda CmdArgument(arg.getType(),<arg.getValue())
+}
+load #later
+later: nop
+--> prg: 0010a902ea
+
+=== utf16 halves
+*=$1000
+.byte '😀',"😀".substring(0,1).charAt(0)
+.text "😀".substring(1,2)
+.text ""+"😀".charAt(0)+"😀".charAt(1)
+--> prg: 00103d3d003d00
+
+=== string equality conversions
+*=$1000
+.byte 'a'=="a"?1:0,"a"=='a'?1:0,1=="1"?1:0,1=="01"?1:0
+--> prg: 001001010100
+
+=== missing command variable text
+*=$1000
+.text ""+cmdLineVars.get("missing")
+--> prg: 00104e150c0c
+
+=== bit branch name as pseudocommand
+*=$1000
+.pseudocommand bbr0 arg { lda arg }
+bbr0 #3
+--> prg: 0010a903
+
+=== parameter capitalization
+.segment AA [START=$1000,outPrg="x.prg"]
+nop
+--> x.prg: 0010ea | rejected: Unknown parameter
+
+=== pc byte word dword
+*=$1000
+.byte *,*,*
+.word *,*,*
+.dword *,*
+--> prg: 00100000000310031003100910000009100000
+
+=== pc scalar fill
+*=$1000
+.fill 4,<*
+.fill 4,<(*+i)
+.fillword 3,*
+.lohifill 3,*
+--> prg: 001000000000040506070810081008100e0e0e101010
+
+=== pc grouped fill
+*=$1000
+.fill 3,[i,*+i]
+.fillword 2,[*,*+1]
+--> prg: 00100000010102020610071006100710
+
+=== pc pseudo
+*=$1000
+.pseudopc $3010 { .fillword 3,*+i }
+.word *
+--> prg: 00101030113012300610
+
+=== cmos fixed indirect
+*=$1000
+.cpu _65c02
+lda CmdArgument(12,42)
+sta CmdArgument(12,512)
+jmp CmdArgument(14,$1234)
+--> prg: 0010b22a92007c3412
+
+=== cmos no absolute indirect load
+*=$1000
+.cpu _65c02
+lda CmdArgument(10,42)
+--> error InvalidAddressingMode | invalid adressingmode. 'lda' doesn't support INDIRECT mode
+
+=== cmos no zp indexed jump
+*=$1000
+.cpu _65c02
+jmp CmdArgument(5,42)
+--> error InvalidAddressingMode | invalid adressingmode. 'jmp' doesn't support IZEROPAGEX mode
+
+=== legacy invalid izp
+*=$1000
+lda CmdArgument(12,42)
+--> error InvalidAddressingMode | invalid adressingmode. 'lda' doesn't support IZEROPAGE mode
+
+=== legacy invalid zprel
+*=$1000
+lda CmdArgument(13,42)
+--> error InvalidAddressingMode | invalid adressingmode. 'lda' doesn't support ZPRELATIVE mode
+
+=== legacy invalid indx
+*=$1000
+jmp CmdArgument(14,42)
+--> error InvalidAddressingMode | invalid adressingmode. 'jmp' doesn't support INDIRECTX mode
+
+=== cmos invalid zprel
+*=$1000
+.cpu _65c02
+lda CmdArgument(13,42)
+--> error InvalidAddressingMode | invalid adressingmode. 'lda' doesn't support ZPRELATIVE mode
+
+=== conversion ascii
+*=$1000
+.encoding "ascii"
+.text "aAbB@[]^_£↑←π♥♦✓┌─▂◯"
+.byte '£','↑','←'
+--> prg: 001061416242405b5d5e5fa39190c06566130c0082efa39190
+
+=== conversion petscii_upper
+*=$1000
+.encoding "petscii_upper"
+.text "aAbB@[]^_£↑←π♥♦✓┌─▂◯"
+.byte '£','↑','←'
+--> prg: 001061416242405b5d5e5f5c5e5fffd3da13f000efef5c5e5f
+
+=== conversion petscii_mixed
+*=$1000
+.encoding "petscii_mixed"
+.text "aAbB@[]^_£↑←π♥♦✓┌─▂◯"
+.byte '£','↑','←'
+--> prg: 001041c142c2405b5d5e5f5c5e5fc06566faf000efef5c5e5f
+
+=== conversion screencode_upper
+*=$1000
+.encoding "screencode_upper"
+.text "aAbB@[]^_£↑←π♥♦✓┌─▂◯"
+.byte '£','↑','←'
+--> prg: 001061016202001b1d5e5f1c1e1f5e535a1370006fef1c1e1f
+
+=== conversion screencode_mixed
+*=$1000
+.encoding "screencode_mixed"
+.text "aAbB@[]^_£↑←π♥♦✓┌─▂◯"
+.byte '£','↑','←'
+--> prg: 001001410242001b1d5e5f1c1e1fc065667a70006fef1c1e1f
+
+=== define exports
+*=$1000
+.define x,items {
+.var x=2
+.var items=List().add(7)
+}
+.byte x,items.get(0)
+--> prg: 00100207
+
+=== define lock
+*=$1000
+.define p { .var p=List().add(1) }
+.eval p.add(2)
+--> error LockedCollection | You can't modify a locked value
+
+=== define missing
+*=$1000
+.define p { .var x=2 }
+.byte 1
+--> error UnknownSymbol | Define directive doesn't define 'p'
+
+=== struct reflection
+*=$1000
+.struct P {z,a}
+.var p=P(1,2)
+.text p.getStructName()+p.getFieldNames().get(0)
+.byte p.get("a"),p.getNoOfFields()
+--> prg: 0010501a0202
+
+=== struct field access
+*=$1000
+.struct P {z,a}
+.var p=P(1,2)
+.eval p.set("a",8)
+.eval p.set(0,7)
+.byte p.a,p.get(0)
+--> prg: 00100807
+
+=== struct field missing
+*=$1000
+.struct P {z,a}
+.var p=P(1,2)
+.byte p.get("missing")
+--> error UnknownMember | Unknown field name: missing
+
+=== struct invalid index
+*=$1000
+.struct P {z,a}
+.var p=P(1,2)
+.byte p.get(2)
+--> error IndexOutOfBounds | Invalid name index: 2
+
+=== more math
+*=$1000
+.byte hypot(3,4),IEEEremainder(7,4),log1p(1)*10,expm1(1),sinh(1),cosh(1),tanh(1)*10
+--> prg: 001005ff0601010107
+
+=== random within bounds
+*=$1000
+.fill 8,floor(random())
+--> prg: 00100000000000000000
+
+=== scientific notation
+*=$1000
+.text ""+0.00001+","+10000000.125+","+2147483648+","+1000000000
+--> prg: 0010312e30452d352c312e3030303030303031323545372c322e31343734383336343845392c31303030303030303030
+
+=== alignment trail fits
+*=$1000
+.byte 1
+.align 4,3
+.byte 2
+--> prg: 00100102
+
+=== alignment trail crosses
+*=$1000
+.byte 1
+.align 4,4
+.byte 2
+--> prg: 00100100000002
+
+=== alignment trail pseudo
+*=$1000
+.pseudopc $3011 {
+.align 4,2
+.word *
+}
+--> prg: 00101130
+
+=== alignment trail zero
+*=$1000
+.byte 1
+.align 4,0
+.byte 2
+--> error InvalidAlignment | Trail size must be positive.
+
+=== alignment trail type
+*=$1000
+.byte 1
+.align 4,"yes"
+--> error TypeMismatch | Can't get a double representation from a value of type String
+
+=== alignment too many
+*=$1000
+.byte 1
+.align 4,1,2
+--> error Syntax | Align only takes two arguments.
+
+=== forward zp assigned
+*=$1000
+lda foo
+.zp { .label foo=$42 }
+--> prg: 0010a542
+
+=== forward constant use
+*=$1000
+.byte foo
+.const foo=$42
+--> prg: 001042 | rejected: Reference to not yet defined symbol 'foo'
+
+=== forward constant inside zp
+*=$1000
+lda foo
+.zp { .const foo=$42 }
+--> prg: 0010ad4200 | rejected: Reference to not yet defined symbol 'foo'
+
+=== multiple text arguments
+*=$1000
+.text "x","y"
+--> prg: 00101819 | rejected: Syntax error
+
+=== repeated segment key
+*=$1000
+.byte 1
+.segmentdef X [start=1,start=2]
+--> prg: 001001 | rejected: Duplicate parameter
+
+=== stray modifier parameter
+*=$1000
+.byte 1
+.segmentdef X [start=1,_hi=2]
+--> prg: 001001 | rejected: Unknown parameter
+
+=== vector operations
+*=$1000
+.var v=Vector(1,2,3)
+.byte v.X(Vector(3,4,5)).getX(),v*v,(v+v).getY(),(v*3-v).getZ(),(v/2).get(1)
+--> prg: 0010fe0e040601
+
+=== rotation matrix
+*=$1000
+.var m=RotationMatrix(0.1,0.2,0.3)
+.fill 16,m.get(floor(i/4),mod(i,4))*100
+--> prg: 00105de515001c5ffd00ed09610000000064
+
+=== projection
+*=$1000
+.var v=PerspectiveMatrix(5)*Vector(2,3,10)
+.fill 3,v.get(i)*10
+--> prg: 00100a0f00
+
+=== matrix composition
+*=$1000
+.var m=ScaleMatrix(2,3,4)*MoveMatrix(3,2,1)
+.eval m.set(0,0,4)
+.var v=m*Vector(1,2,3)
+.byte v.getX(),v.getY(),v.getZ()
+--> prg: 00100a0c10
+
+=== vector index
+*=$1000
+.byte Vector(1,2,3).get(3)
+--> error IndexOutOfBounds | Invalid index : 3
+
+=== matrix index
+*=$1000
+.byte Matrix().get(4,1)
+--> error IndexOutOfBounds | Index out of bound (4,1)
+
+=== dtv-instructions
+*=$1000
+.cpu dtv
+bra *
+sac #1
+sir #2
+lax $10
+--> prg: 001012fe32014202a710
+
+=== nested define lock
+*=$1000
+.define a { .var a=List().add(List().add(1)) }
+.eval a.get(0).add(2)
+.byte a.get(0).size()
+--> error LockedCollection | You can't modify a locked value
+
+=== lock list through map
+*=$1000
+.var a=List().add(1)
+.eval Hashtable().put("a",a).lock()
+.eval a.add(2)
+.byte a.size()
+--> error LockedCollection | You can't modify a locked value
+
+=== lock struct field
+*=$1000
+.struct P{x}
+.var p=P(List().add(1))
+.eval p.lock()
+.eval p.x.add(2)
+.byte p.x.size()
+--> error LockedCollection | You can't modify a locked value
+
+=== lock alias
+*=$1000
+.var a=List().add(1)
+.eval List().add(a).lock()
+.eval a.set(0,2)
+.byte a.get(0)
+--> error LockedCollection | You can't modify a locked value
+
+=== locked struct reassignment
+*=$1000
+.struct P{x}
+.define p { .var p=P(1) }
+.eval p.x=2
+.byte p.x
+--> prg: 001002
+
+=== vector scientific
+*=$1000
+.text ""+Vector(10000000,0.0001,2)
+--> prg: 001028312e3045372c312e30452d342c322e3029
+
+=== matrix scientific
+*=$1000
+.text ""+ScaleMatrix(0.0001,2,3)
+--> prg: 00101b1b312e30452d342c302e302c302e302c302e301d2c1b302e302c322e302c302e302c302e301d2c1b302e302c302e302c332e302c302e301d2c1b302e302c302e302c302e302c312e301d1d
+
+=== matrix wrong type
+*=$1000
+.byte Matrix().get(0,"1")
+--> error TypeMismatch | Can't get a double representation from a value of type String
+
+=== list wrong index
+*=$1000
+.byte List().get("a")
+--> error TypeMismatch | Can't get a double representation from a value of type String
+
+=== large conversion
+*=$1000
+.text ""+pow(2,62)+","+toHexString(-1)
+--> prg: 0010342e3631313638363031383432373338384531382c06060606060606060606060606060606
+
+=== bare else if
+*=$1000
+.if (false) { .byte 1 } else if (true) { .byte 2 }
+--> prg: 001002 | rejected: Syntax error
+
+=== dotted else
+*=$1000
+.if (false) { .byte 1 } .else { .byte 2 }
+--> prg: 001002 | rejected: Invalid directive
+
+=== uppercase else
+*=$1000
+.if (false) { .byte 1 } ELSE { .byte 2 }
+--> prg: 001002 | rejected: Syntax error
+
+=== positive exponent
+*=$1000
+.byte 1e+2
+--> prg: 001064 | rejected: Syntax error
+
+=== negative exponent
+*=$1000
+.byte 1.0E-2
+--> prg: 001000 | rejected: Syntax error
+
+=== uppercase encoding
+*=$1000
+.encoding "ASCII"
+.byte 1
+--> prg: 001001 | rejected: Invalid encoding: ASCII
+
+=== watch missing
+*=$1000
+.byte 1
+.watch
+--> prg: 001001 | rejected: First argument must be present.
+
+=== watch second string
+*=$1000
+.byte 1
+.watch 1,"x"
+--> prg: 001001 | rejected: Can't get a double representation from a value of type String
+
+=== watch extra
+*=$1000
+.byte 1
+.watch 1,2,"x",4
+--> prg: 001001 | rejected: .watch takes max 3 arguments
+
+=== watch undefined
+*=$1000
+.byte 1
+.watch bad
+--> prg: 001001 | rejected: Unknown symbol 'bad'
+
+=== portable else if
+*=$1000
+.if (false) { .byte 1 } else .if (true) { .byte 2 }
+--> prg: 001002
+
+=== optional watch end
+*=$1000
+.byte 1
+.watch 1,,"test"
+--> prg: 001001
+
+=== math inverse tables
+*=$1000
+.fill 201,toDegrees(asin((i-100)/100))
+.fill 201,toDegrees(acos((i-100)/100))
+.fill 201,toDegrees(atan((i-100)/100))
+--> prg: 0010a6afb2b5b7b9babcbebfc0c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d2d3d4d5d6d6d7d8d9d9dadbdcdcdddededfe0e0e1e2e2e3e4e4e5e6e6e7e8e8e9eaeaebebecededeeeeeff0f0f1f1f2f3f3f4f4f5f6f6f7f7f8f8f9fafafbfbfcfcfdfefeffff000000010102020304040505060607080809090a0a0b0c0c0d0d0e0f0f101011121213131415151616171818191a1a1b1c1c1d1e1e1f20202122222324242526272728292a2a2b2c2d2e2e2f303132333435363738393a3b3c3d3e404142444647494b4e515ab4aba8a5a3a1a09e9c9b9a9897969594939291908f8e8d8c8b8a898888878685848483828181807f7e7e7d7c7c7b7a7a7978787776767574747372727170706f6f6e6d6d6c6c6b6a6a69696867676666656464636362626160605f5f5e5e5d5c5c5b5b5a5a59585857575655555454535352515150504f4f4e4d4d4c4c4b4a4a494948474746464544444343424141403f3f3e3d3d3c3c3b3a39393837373635353433323231302f2f2e2d2c2b2b2a292827262524232221201f1e1d1c1b191817151312100e0b0800d3d4d4d4d5d5d5d6d6d6d7d7d7d7d8d8d8d9d9d9dadadbdbdbdcdcdcdddddedededfdfdfe0e0e1e1e2e2e2e3e3e4e4e5e5e5e6e6e7e7e8e8e9e9eaeaebebececededeeeeefeff0f0f1f1f2f2f3f4f4f5f5f6f6f7f7f8f9f9fafafbfbfcfcfdfefeffff000000010102020304040505060607070809090a0a0b0b0c0c0d0e0e0f0f10101111121213131414151516161717181819191a1a1b1b1b1c1c1d1d1e1e1e1f1f202021212122222223232424242525252626272727282828292929292a2a2a2b2b2b2c2c2c2d
+
+=== math angle tables
+*=$1000
+.fill 360,sin(toRadians(i))*128
+.fill 360,cos(toRadians(i))*128
+.fill 360,round(sin(toRadians(i))*127)
+--> prg: 001000020406080b0d0f111416181a1c1e21232527292b2d2f323436383a3c3e3f41434547494b4d4e5052535557585a5c5d5f606263646667686a6b6c6d6e6f71727374747576777879797a7b7b7c7c7d7d7e7e7e7f7f7f7f7f7f7f807f7f7f7f7f7f7f7e7e7e7d7d7c7c7b7b7a79797877767574747372716f6e6d6c6b6a686766646362605f5d5c5a5857555352504e4d4b49474543413f3e3c3a383634322f2d2b29272523211e1c1a181614110f0d0b0806040200fefcfaf8f5f3f1efeceae8e6e4e2dfdddbd9d7d5d3d1cecccac8c6c4c2c0bfbdbbb9b7b5b3b2b0aeadaba9a8a6a4a3a1a09e9d9c9a99989695949392918f8e8d8c8c8b8a898887878685858484838382828281818181818181808181818181818182828283838484858586878788898a8b8c8c8d8e8f91929394959698999a9c9d9ea0a1a3a4a6a8a9abadaeb0b2b3b5b7b9bbbdbfc0c2c4c6c8caccced1d3d5d7d9dbdddfe2e4e6e8eaeceff1f3f5f8fafcfe807f7f7f7f7f7f7f7e7e7e7d7d7c7c7b7b7a79797877767574747372716f6e6d6c6b6a686766646362605f5d5c5a5857555352504e4d4b4947454341403e3c3a383634322f2d2b29272523211e1c1a181614110f0d0b0806040200fefcfaf8f5f3f1efeceae8e6e4e2dfdddbd9d7d5d3d1cecccac8c6c4c2c1bfbdbbb9b7b5b3b2b0aeadaba9a8a6a4a3a1a09e9d9c9a99989695949392918f8e8d8c8c8b8a898887878685858484838382828281818181818181808181818181818182828283838484858586878788898a8b8c8c8d8e8f91929394959698999a9c9d9ea0a1a3a4a6a8a9abadaeb0b2b3b5b7b9bbbdbfc0c2c4c6c8caccced1d3d5d7d9dbdddfe2e4e6e8eaeceff1f3f5f8fafcfe00020406080b0d0f111416181a1c1e21232527292b2d2f323436383a3c3e4041434547494b4d4e5052535557585a5c5d5f606263646667686a6b6c6d6e6f71727374747576777879797a7b7b7c7c7d7d7e7e7e7f7f7f7f7f7f7f00020407090b0d0f121416181a1d1f21232527292b2e30323436383a3c3e3f41434547494b4c4e5052535557585a5b5d5e60616364656768696b6c6d6e6f7071727374757677777879797a7b7b7c7c7d7d7d7e7e7e7f7f7f7f7f7f7f7f7f7f7f7e7e7e7d7d7d7c7c7b7b7a7979787777767574737271706f6e6d6c6b69686765646361605e5d5b5a5857555352504e4c4b49474543413f3e3c3a38363432302e2b29272523211f1d1a181614120f0d0b0907040200fefcf9f7f5f3f1eeeceae8e6e3e1dfdddbd9d7d5d2d0cecccac8c6c4c2c0bfbdbbb9b7b5b4b2b0aeadaba9a8a6a5a3a2a09f9d9c9b9998979594939291908f8e8d8c8b8a898988878786858584848383838282828181818181818181818181828282838383848485858687878889898a8b8c8d8e8f9091929394959798999b9c9d9fa0a2a3a5a6a8a9abadaeb0b2b4b5b7b9bbbdbfc0c2c4c6c8caccced0d2d5d7d9dbdddfe1e3e6e8eaeceef1f3f5f7f9fcfe
+
+=== math special powers
+*=$1000
+.byte pow(1,0/0),pow(1,1/0),pow(-1,1/0),pow(0/0,0),pow(-2,3)
+.text ""+pow(1,0/0)
+--> prg: 001000000001f84e014e
+
+=== math signed zero
+*=$1000
+.text ""+(1/signum(-0.0))+","+(1/min(0,-0.0))+","+(1/max(-0.0,0))
+--> prg: 00102d490e06090e0914192c2d490e06090e0914192c490e06090e091419
+
+=== math integer boundaries
+*=$1000
+.byte toDegrees(asin(0.5)),toDegrees(acos(0.5)),floor(asin(0.5)*180/PI)
+.dword round(-0.5),round(0.5),round(2147483647.5),round(-2147483648.5)
+--> prg: 00101e3c1e00000000010000000000008000000080
+
+=== format arguments
+*=$1000
+.encoding "ascii"
+.for(var i=-5;i<=14;i++){ .text ""+CmdArgument(i,12) }
+--> prg: 0010417267756d656e743c2a494e444952454354583e417267756d656e743c2a494e4449524543543e417267756d656e743c2a4142534f4c555445593e417267756d656e743c2a4142534f4c555445583e417267756d656e743c2a4142534f4c5554453e417267756d656e743c4e4f4e453e417267756d656e743c494d4d4544494154453e417267756d656e743c5a45524f504147453e417267756d656e743c5a45524f50414745583e417267756d656e743c5a45524f50414745593e417267756d656e743c495a45524f50414745583e417267756d656e743c495a45524f50414745593e417267756d656e743c4142534f4c5554453e417267756d656e743c4142534f4c555445583e417267756d656e743c4142534f4c555445593e417267756d656e743c494e4449524543543e417267756d656e743c52454c41544956453e417267756d656e743c495a45524f504147453e417267756d656e743c5a5052454c41544956453e417267756d656e743c494e444952454354583e
+
+=== format nested objects
+*=$1000
+.encoding "ascii"
+.struct P{x,y}
+.text ""+List().add(true,1.0,12.5,"s",P(1,2),Hashtable(),List().add(CmdArgument(-1,15)))
+--> prg: 00105b747275652c312c31322e352c732c502d7374727563742c486173687461626c652c5b417267756d656e743c2a4142534f4c5554453e5d5d
+
+=== format binary
+*=$1000
+.encoding "ascii"
+.text ""+LoadBinary("bin.dat")
+--> prg: 001042696e6172792066696c65
+
+=== format numeric thresholds
+*=$1000
+.encoding "ascii"
+.text ""+0.001+","+0.000999999999+","+9999999.99+","+10000000.25+","+pow(2,63)+","+(-0.0)
+--> prg: 0010302e3030312c392e3939393939393939452d342c393939393939392e39392c312e30303030303030323545372c392e3232333337323033363835343737364531382c30
+
+=== output handle concatenation
+*=$1000
+.text ""+createFile("x")
+--> error TypeMismatch | Can't get a string representation from a value of type OutputFile
+
+=== extension unlocked 0
+*=$1000
+.var a=List().add(3)
+.word end,a.get(0)
+end:rts
+--> prg: 00100410030060 | rejected: You are trying to use an unlocked value accross passes. This is not supported. Try locking the variable (main.asm:2) with the .define directive or .lock() method before assigning it.
+
+=== extension unlocked 1
+*=$1000
+.var a=Hashtable().put("a",1)
+.word a.get("a"),end
+end:rts
+--> prg: 00100100041060 | rejected: You are trying to use an unlocked value accross passes. This is not supported. Try locking the variable (main.asm:2) with the .define directive or .lock() method before assigning it.
+
+=== extension unlocked 2
+*=$1000
+.var a=List().add(3)
+.function f(x){.return x.get(0)}
+.word end,f(a)
+end:rts
+--> prg: 00100410030060 | rejected: You are trying to use an unlocked value accross passes. This is not supported. Try locking the variable (main.asm:2) with the .define directive or .lock() method before assigning it.
+
+=== extension unlocked 3
+*=$1000
+.var a=List().add(3)
+lda end+a.get(0)
+end:rts
+--> prg: 0010ad061060 | rejected: You are trying to use an unlocked value accross passes. This is not supported. Try locking the variable (main.asm:2) with the .define directive or .lock() method before assigning it.
+
+=== extension unlocked 4
+*=$1000
+.var a=List().add(3)
+.word end,a.size()
+end:rts
+--> prg: 00100410010060 | rejected: You are trying to use an unlocked value accross passes. This is not supported. Try locking the variable (main.asm:2) with the .define directive or .lock() method before assigning it.
+
+=== locked list forward
+*=$1000
+.var a=List().add(3).lock()
+.word end,a.get(0)
+end:rts
+--> prg: 00100410030060
+
+=== locked nested forward
+*=$1000
+.var a=List().add(List().add(3)).lock()
+.word end,a.get(0).get(0)
+end:rts
+--> prg: 00100410030060
+
+=== temporary forward
+*=$1000
+.word end,List().add(3).get(0)
+end:rts
+--> prg: 00100410030060
+
+=== separate directives forward
+*=$1000
+.var a=List().add(3)
+.word end
+.byte a.get(0)
+end:rts
+--> prg: 001003100360
+
+=== defined forward
+*=$1000
+.define a { .var a=List().add(3) }
+.word end,a.get(0)
+end:rts
+--> prg: 00100410030060
+
+=== handle nested concat
+*=$1000
+.text ""+List().add(List().add(createFile("out")))
+--> error TypeMismatch | Can't get a string representation from a value of type OutputFile
+
+=== handle nested print
+*=$1000
+.print List().add(createFile("out"))
+--> error TypeMismatch | Can't get a string representation from a value of type OutputFile
+
+=== handle printnow
+*=$1000
+.printnow createFile("out")
+--> error TypeMismatch | Can't get a string representation from a value of type OutputFile
+
+=== handle assertion
+*=$1000
+.var a=List().add(createFile("out"))
+.assert "check",a,a
+--> error TypeMismatch | Can't get a string representation from a value of type OutputFile
+
+=== handle generated file
+*=$1000
+.var f=createFile("out")
+.eval f.writeln(List().add(f))
+--> error TypeMismatch | Can't get a string representation from a value of type OutputFile
+
+=== math subnormals
+*=$1000
+.encoding "ascii"
+.for(var j=1;j<=80;j++){ .text ""+(j*pow(2,-1074))+"," }
+--> prg: 0010342e39452d3332342c392e39452d3332342c312e35452d3332332c322e30452d3332332c322e35452d3332332c332e30452d3332332c332e35452d3332332c342e30452d3332332c342e34452d3332332c342e39452d3332332c352e34452d3332332c352e39452d3332332c362e34452d3332332c362e39452d3332332c372e34452d3332332c372e39452d3332332c382e34452d3332332c382e39452d3332332c392e34452d3332332c392e39452d3332332c312e3034452d3332322c312e31452d3332322c312e3134452d3332322c312e32452d3332322c312e3234452d3332322c312e33452d3332322c312e3333452d3332322c312e34452d3332322c312e3433452d3332322c312e35452d3332322c312e3533452d3332322c312e36452d3332322c312e3633452d3332322c312e37452d3332322c312e3733452d3332322c312e38452d3332322c312e3833452d3332322c312e39452d3332322c312e3933452d3332322c322e30452d3332322c322e3033452d3332322c322e3038452d3332322c322e31452d3332322c322e3137452d3332322c322e32452d3332322c322e3237452d3332322c322e33452d3332322c322e3337452d3332322c322e34452d3332322c322e3437452d3332322c322e35452d3332322c322e3537452d3332322c322e36452d3332322c322e3637452d3332322c322e37452d3332322c322e3737452d3332322c322e38452d3332322c322e3837452d3332322c322e39452d3332322c322e3936452d3332322c332e30452d3332322c332e3036452d3332322c332e31452d3332322c332e3136452d3332322c332e32452d3332322c332e3236452d3332322c332e33452d3332322c332e3336452d3332322c332e34452d3332322c332e3436452d3332322c332e35452d3332322c332e3536452d3332322c332e36452d3332322c332e3636452d3332322c332e37452d3332322c332e3735452d3332322c332e38452d3332322c332e3835452d3332322c332e39452d3332322c332e3935452d3332322c
+
+=== math binary powers
+*=$1000
+.encoding "ascii"
+.for(var j=-1074;j<=1023;j+=29){ .text ""+pow(2,j)+"," }
+--> prg: 0010342e39452d3332342c322e3635323439343734452d3331352c312e343234303437323639343434363039452d3330362c372e363435323935353632373738333639452d3239382c342e31303435333638303132393833373632452d3238392c322e323033363036343135383530363232452d3238302c312e31383330353231383631363637373437452d3237312c362e333531343633303631333039353031452d3236332c332e343039393135373636323539353434452d3235342c312e38333036383435383732373439343031452d3234352c392e383238343133303339353436343037452d3233372c352e323736353839303732303533393732452d3232382c322e38333238343731383733363238343934452d3231392c312e353230383733323533303336313238452d3231302c382e313635313236313033393339313237452d3230322c342e333833363138363938303136383036452d3139332c322e33353334333733363832363435333533452d3138342c312e323633343932303636323335303631452d3137352c362e373833333231333739303433383136452d3136372c332e363431373637393335313536333531452d3135382c312e393535313539323732363339373437452d3134392c312e30343936363831343138303733353736452d3134302c352e363335333632393235383934363134452d3133322c332e3032353436323433333437363033452d3132332c312e36323432383237373538383230313535452d3131342c382e373230333031373532333336363933452d3130362c342e36383136373633353436393231393833452d39372c322e353133343535383534323332343336452d38382c312e333439343031333336373333353037452d37392c372e3234343534333236333036313337452d37312c332e38383933383435343836363332313336452d36322c322e303838303937343239373539353238452d35332c312e31323130333837373134353938353337452d34342c362e303138353331303736323130313132452d33362c332e32333131373432363737383532363434452d32372c312e373334373233343735393736383037452d31382c392e333133323235373436313534373835452d31302c302e352c3236383433353435362c312e343431313531383830373538353538374531372c372e3733373132353234353533333632374532352c342e3135333833373438363832373836324533342c322e323330303734353139383533303632334534332c312e313937323632313431333031343735374535322c362e3432373735323137373033353936314536302c332e3435303837333137333339353238324536392c312e383532363733343237373937303539314537382c392e3934363436343732383139353733334538362c352e3333393936373538393830323237354539352c322e38363638373332363939383735383934453130342c312e35333931343038363730343636353933453131332c382e323633313939363039383738313038453132312c342e343336323731353130353933333034453133302c322e33383137303531333137373138343437453133392c312e32373836363832303632303934333034453134382c362e3836343739373636303133303631453135362c332e36383535313031383034383937383635453136352c312e39373836343332313137383438333633453137342c312e30363232373539383536333335333432453138332c352e373033303530373732303237373434453139312c332e303631383032303639313630383339453230302c312e36343337393234363932333338363637453230392c382e3832353034333632303936333138453231372c342e373337393039323137323236323835453232362c322e35343336343536343234323534383135453233352c312e33363536303933353538353337393432453234342c372e3333313535393430333132393539453235322c332e393336313030393833313430333539453236312c322e313133313738313234353432363631453237302c312e313334353033383636393431363638453237392c362e303930383231323537313235453238372c332e323639393834373633313431363835453239362c312e37353535353937303230313339383034453330352c
+
+=== math tie digits
+*=$1000
+.encoding "ascii"
+.for(var j=0;j<20;j++){ .text ""+(pow(2,50)+j*0.25)+"," }
+--> prg: 0010312e3132353839393930363834323632344531352c312e313235383939393036383432363234324531352c312e313235383939393036383432363234354531352c312e313235383939393036383432363234384531352c312e3132353839393930363834323632354531352c312e313235383939393036383432363235324531352c312e313235383939393036383432363235354531352c312e313235383939393036383432363235384531352c312e3132353839393930363834323632364531352c312e313235383939393036383432363236324531352c312e313235383939393036383432363236354531352c312e313235383939393036383432363236384531352c312e3132353839393930363834323632374531352c312e313235383939393036383432363237324531352c312e313235383939393036383432363237354531352c312e313235383939393036383432363237384531352c312e3132353839393930363834323632384531352c312e313235383939393036383432363238324531352c312e313235383939393036383432363238354531352c312e313235383939393036383432363238384531352c
+
+=== math exponent limits
+*=$1000
+.encoding "ascii"
+.text ""+pow(2,-1022)+","+pow(2,1023)+","+pow(2,1024)+","+(pow(2,1023)*(2-pow(2,-52)))+","+(-pow(2,-1074))
+--> prg: 0010322e32323530373338353835303732303134452d3330382c382e3938383436353637343331313538453330372c496e66696e6974792c312e37393736393331333438363233313537453330382c2d342e39452d333234
+
+=== math decimal limits
+*=$1000
+.encoding "ascii"
+.text ""+(0.001-pow(2,-62))+","+0.001+","+(0.001+pow(2,-62))+","+(10000000-pow(2,-29))+","+10000000.25
+--> prg: 0010392e393939393939393939393939393938452d342c302e3030312c302e303031303030303030303030303030303030322c393939393939392e3939393939393939382c312e3030303030303032354537
+
+=== assigned label macro scope
+*=$1000
+.macro X(){inner:nop}
+.label a=$400
+X()
+.word a,a.inner
+--> prg: 0010ea00040010
+
+=== assigned label conditional scope
+*=$1000
+.label a=$400
+.if(true){inner:nop}
+.word a,a.inner
+--> prg: 0010ea00040010
+
+=== assigned label brace scope
+*=$1000
+.label a=$400
+{ inner:nop }
+.word a,a.inner
+--> prg: 0010ea00040010
+
+=== extension expressions 0
+*=$1000
+.var a=List().add(3)
+.var b=end+a.get(0)
+.word b
+end:rts
+--> prg: 0010051060 | rejected: You are trying to use an unlocked value accross passes. This is not supported. Try locking the variable (main.asm:2) with the .define directive or .lock() method before assigning it.
+
+=== extension expressions 1
+*=$1000
+.var a=List().add(3)
+.label b=end+a.get(0)
+.word b
+end:rts
+--> prg: 0010051060 | rejected: You are trying to use an unlocked value accross passes. This is not supported. Try locking the variable (main.asm:2) with the .define directive or .lock() method before assigning it.
+
+=== extension expressions 2
+*=$1000
+.var a=List().add(3)
+.const b=end+a.get(0)
+.word b
+end:rts
+--> prg: 0010051060 | rejected: You are trying to use an unlocked value accross passes. This is not supported. Try locking the variable (main.asm:2) with the .define directive or .lock() method before assigning it.
+
+=== extension expressions 3
+*=$1000
+.var a=List().add(3)
+.print ""+end+a.get(0)
+end:rts
+--> prg: 001060 | rejected: You are trying to use an unlocked value accross passes. This is not supported. Try locking the variable (main.asm:2) with the .define directive or .lock() method before assigning it.
+
+=== extension expressions 4
+*=$1000
+.var a=List().add(3)
+.printnow ""+end+a.get(0)
+end:rts
+--> prg: 001060 | rejected: You are trying to use an unlocked value accross passes. This is not supported. Try locking the variable (main.asm:2) with the .define directive or .lock() method before assigning it.
+
+=== extension expressions 5
+*=$1000
+.var a=List().add(3)
+.eval a.add(end)
+end:rts
+--> prg: 001060 | rejected: You are trying to use an unlocked value accross passes. This is not supported. Try locking the variable (main.asm:2) with the .define directive or .lock() method before assigning it.
+
+=== extension expressions 6
+*=$1000
+.var a=List().add(3)
+.assert "x",a.get(0),end-end+3
+end:rts
+--> prg: 001060 | rejected: You are trying to use an unlocked value accross passes. This is not supported. Try locking the variable (main.asm:2) with the .define directive or .lock() method before assigning it.
+
+=== extension expressions 7
+*=$1000
+.var a=List().add(3)
+.function f(){.return a.get(0)}
+.word end,f()
+end:rts
+--> prg: 00100410030060 | rejected: You are trying to use an unlocked value accross passes. This is not supported. Try locking the variable (main.asm:2) with the .define directive or .lock() method before assigning it.
+
+=== independent macro argument evaluation
+*=$1000
+.var a=List().add(3)
+.macro m(x,y){.word x,y}
+m(end,a.get(0))
+end:rts
+--> prg: 00100410030060
+
+=== resolved list scalar
+*=$1000
+.var a=List().add(3)
+.var b=a.get(0)
+.word end,b
+end:rts
+--> prg: 00100410030060
+
+=== extension bindings 0
+*=$1000
+.var a=List().add(3)
+.eval a.lock()
+.word end,a.get(0)
+end:rts
+--> prg: 00100410030060 | rejected: You are trying to use an unlocked value accross passes. This is not supported. Try locking the variable (main.asm:2) with the .define directive or .lock() method before assigning it.
+
+=== extension bindings 1
+*=$1000
+.var b=Hashtable().put("a",1)
+.var a=b.lock()
+.word end,b.get("a")
+end:rts
+--> prg: 00100410010060 | rejected: You are trying to use an unlocked value accross passes. This is not supported. Try locking the variable (main.asm:2) with the .define directive or .lock() method before assigning it.
+
+=== extension bindings 2
+*=$1000
+.struct S{x}
+.var a=S(1)
+.word end,a.x
+end:rts
+--> prg: 00100410010060 | rejected: You are trying to use an unlocked value accross passes. This is not supported. Try locking the variable (main.asm:3) with the .define directive or .lock() method before assigning it.
+
+=== pass locked map
+*=$1000
+.var a=Hashtable().put("a",1).lock()
+.word end,a.get("a")
+end:rts
+--> prg: 00100410010060
+
+=== pass defined map
+*=$1000
+.define a { .var a=Hashtable().put("a",1) }
+.word end,a.get("a")
+end:rts
+--> prg: 00100410010060
+
+=== pass locked nested map
+*=$1000
+.var a=Hashtable().put("a",List().add(1)).lock()
+.word end,a.get("a").get(0)
+end:rts
+--> prg: 00100410010060
+
+=== pass locked struct
+*=$1000
+.struct S{x}
+.var a=S(1).lock()
+.eval a.x=2
+.word end,a.x
+end:rts
+--> prg: 00100410020060
+
+=== pass new binding after lock
+*=$1000
+.var b=List().add(3)
+.eval b.lock()
+.var a=b
+.word end,a.get(0)
+end:rts
+--> prg: 00100410030060
+
+=== pass reassigned list
+*=$1000
+.var b=List().add(3)
+.eval b=b.lock()
+.word end,b.get(0)
+end:rts
+--> prg: 00100410030060
+
+=== checked conversion 1
+*=$1000
+.byte 1
+.var f=createFile("out")
+.text ""+Hashtable().put(f,1).keys()
+--> error TypeMismatch | Can't get a string representation from a value of type OutputFile
+
+=== checked conversion 2
+*=$1000
+.byte 1
+.var f=createFile("out")
+.text ""+Hashtable().put(List().add(f),1).keys()
+--> error TypeMismatch | Can't get a string representation from a value of type OutputFile
+
+=== checked conversion 3
+*=$1000
+.byte 1
+.var f=createFile("out")
+.byte Hashtable().containsKey(f)?1:0
+--> error TypeMismatch | Can't get a string representation from a value of type OutputFile
+
+=== checked conversion 4
+*=$1000
+.byte 1
+.var f=createFile("out")
+.eval Hashtable().remove(f)
+--> error TypeMismatch | Can't get a string representation from a value of type OutputFile
+
+=== checked conversion 5
+*=$1000
+.byte 1
+.var f=createFile("out")
+.eval Hashtable().get(f)
+--> error TypeMismatch | Can't get a string representation from a value of type OutputFile
+
+=== checked conversion 6
+*=$1000
+.byte 1
+.var f=createFile("out")
+.eval Hashtable().put(1,2,f,3)
+--> error TypeMismatch | Can't get a string representation from a value of type OutputFile
+
+=== checked conversion 7
+*=$1000
+.byte 1
+.var f=createFile("out")
+.encoding f
+--> error TypeMismatch | Can't get a string representation from a value of type OutputFile
+
+=== checked conversion 8
+*=$1000
+.byte 1
+.var f=createFile("out")
+.import binary f
+--> error TypeMismatch | Can't get a string representation from a value of type OutputFile
+
+=== checked conversion 9
+*=$1000
+.byte 1
+.var f=createFile("out")
+.file [name=f,segments="Default"]
+--> error TypeMismatch | Can't get a string representation from a value of type OutputFile
+
+=== checked conversion 10
+*=$1000
+.byte 1
+.var f=createFile("out")
+.file [name="test",segments=f]
+--> error TypeMismatch | Can't get a string representation from a value of type OutputFile
+
+=== checked conversion 11
+*=$1000
+.byte 1
+.var f=createFile("out")
+.file [name="test",modify=f,segments="Default"]
+--> error TypeMismatch | 'modify' must be a constant expression
+
+=== checked conversion 12
+*=$1000
+.byte 1
+.var f=createFile("out")
+.disk [filename="test.d64",name=f] { [name="T",segments="Default"] }
+--> error TypeMismatch | Can't get a string representation from a value of type OutputFile
+
+=== checked conversion 13
+*=$1000
+.byte 1
+.var f=createFile("out")
+.disk [filename="test.d64"] { [name=f,segments="Default"] }
+--> error TypeMismatch | Can't get a string representation from a value of type OutputFile
+
+=== extension debug_conversion 0
+*=$1000
+.byte 1
+.break createFile("out")
+--> prg: 001001 | rejected: Can't get a string representation from a value of type OutputFile
+
+=== extension debug_conversion 1
+*=$1000
+.byte 1
+.watch $d020,,createFile("out")
+--> prg: 001001 | rejected: Can't get a string representation from a value of type OutputFile
+
+=== handle modifier parameter
+*=$1000
+.var f=createFile("out")
+.file [name="test",modify="BasicUpstart",_start=f,segments="Default"]
+.byte 5
+--> error TypeMismatch | Can't get a double representation from a value of type OutputFile
+
+=== math cube root decimal sweep
+*=$1000
+.encoding "ascii"
+.for(var j=1;j<=256;j++){.text ""+cbrt(j/257)+","}
+--> prg: 0010302e31353732383535393833363837353933362c302e31393831363734333632333031313036362c302e323236383435303836363632383836382c302e32343936373533323433313030313633322c302e32363839353435383939363932333030352c302e32383538303638393937353137393738352c302e333030383736353235373230363133382c302e333134353731313936373337353138372c302e333237313637323238373635383935332c302e33333838363135343933363830373734342c302e33343938303030333933303534303234332c302e333630303934313239323032343833392c302e333639383331303833333233333739332c302e33373930383036363831373436333735342c302e33383738393936343138313533323732372c302e333936333334383732343630323231332c302e343034343235353633353631323535392c302e34313232303438373833353739323239372c302e34313937303131353030303734313531352c302e34323639333837393930343838333135332c302e34333339333930333939333631343131342c302e34343037323034333237373439333035362c302e34343732393933313936303731312c302e343533363930313733333235373733362c302e3435393930353837393539353637372c302e34363539353739363637383435353033372c302e343731383536373935313036323738312c302e343737363131373133343431343339342c302e343833323331313930333036343035382c302e343838373232393233393639383132332c302e343934303933393335363135343233392c302e34393933353036343836323030333236342c302e353034343938393536333831373331332c302e353039353434323830363436343233332c302e353134343931363231393031393032312c302e353139333435363033313132353032382c302e3532343131303530373833333538392c302e353238373930333133353539343238322c302e353333333838373231303039343637312c302e353337393039313739393338343630312c302e353432333534393131393539303639392c302e353436373238393330373836373136322c302e353531303334303630323531383736382c302e353535323732393530333731393133342c302e353539343438303931373330353533332c302e353633353631383238333736363532352c302e353637363136333639343233333938392c302e353731363133373939353033353935372c302e353735353536303838323135313830392c302e353739343435303938363733303130352c302e353833323832353935323637353532382c302e353837303730323530373138303731312c302e353930383039363532343936373037392c302e353934353032333038363930333331392c302e353938313439363533333538383031332c302e363031373533303531343431323237362c302e363035333133383033323535373139362c302e363038383333313438363332373936312c302e363132333132323730373138303631342c302e363135373532323939343735373338332c302e3631393135343331343932313136312c302e363232353139333530313037323734382c302e363235383438333933383837353038392c302e363239313432333933343735303337342c302e363332343032323536383136333633392c302e363335363238383534373935333338362c302e363338383233303233323832303936372c302e363431393835353635303339393639362c302e363435313137323531353032313530352c302e363438323138383234343238373630372c302e3635313239303939373435333935332c302e363534333334343537353331373930362c302e3635373334393836363238383833322c302e363630333337383631323930363330372c302e363633323939303537323238373135382c302e363636323334303437303334303333392c302e363639313433343032393232333131372c302e363732303237363737333736333331342c302e36373438383734303430363936382c302e363737373233303938373336313534392c302e363830353335323539393838363630342c302e363833333234333730303931313132382c302e363836303930383935363836353930312c302e3638383833353238383438343730312c302e363931353537393835393130393135332c302e363934323539343131373230333739342c302e363936393339393736353738353531332c302e363939363030303738363130383034392c302e373032323430313033393232393937372c302e3730343836303432373039343834322c302e373037343631343131363437373835392c302e373130303433343130343838393836332c302e373132363036373636333332383431352c302e3731353135313831323130313434352c302e373137363738383731333035323238312c302e373230313838323538343034393637382c302e373232363830323739313536323536382c302e373235313535323330393337343536392c302e373237363133343033303632303837382c302e373330303535303737303736353337372c302e373332343830353237303433393237392c302e373334383930303139383134393031352c302e373337323833383135323836303635372c302e373339363632313636363436373538352c302e37343230323533323036313437382c302e373434333733353137363631363737342c302e373436373036393932323238313433342c302e3734393032353937323933303034392c302e373531333330363832373535353939332c302e373533363231333339323534303735352c302e373535383938313534373136353931342c302e373538313631333336333439323735312c302e373630343131303836343339323533382c302e373632363437363032353133383034392c302e373634383731303737343933303130342c302e373637303831363939383336323333392c302e373639323739363533363832373232312c302e373731343635313138393836363133362c302e373733363338323731363436363233342c302e373735373939323833363330363534352c302e3737373934383332333039353537392c302e373830303835353534353032343130312c302e373832323131313338373237303830392c302e373834333235323333313637303331372c302e373836343237393931383433373936392c302e373838353139353635353031373730342c302e373930363030313031373033333234372c302e373932363639373434393230343432362c302e3739343732383633363632333031362c302e373936373736393135333633393630332c302e373938383134373136383631323830322c302e383030383432313734303737323138392c302e383032383539343137323934363136352c302e383034383636353734313930353936332c302e383036383633373639393037363930322c302e383038383531313237313232353131382c302e383130383238373636313132303739352c302e383132373936383034383137383834342c302e383134373535333538393037373937372c302e383136373034353431383335393034362c302e383138363434343634393030333438332c302e383230353735323337323939323633352c302e383232343936393636313834383737312c302e383234343039373536373135383435392c302e383236333133373132313037393033352c302e383238323038393333363832383739362c302e383330303935353230393136313537352c302e383331393733353731343832363236352c302e383333383433313831333031313930332c302e383335373034343434353737383833332c302e3833373535373435333834373634392c302e383339343032333030303134383330332c302e3834313233393037323339323431382c302e3834333036373835383734303130372c302e383434383838373435333031313939342c302e383436373031383136383338343030352c302e383438353037313536363638353435362c302e383530333034383436363936323936372c302e383532303934393637343436383436322c302e383533383737353938303937363633312c302e383535363532383136353039333133382c302e383537343230363939323535333933352c302e383539313831333231363531353934382c302e383630393334373537373833393437372c302e383632363831303830353336323536352c302e383634343230333631363136373632352c302e383636313532363731353834303538372c302e383637383738303739383732323832332c302e383639353936363534383135363037342c302e383731333038343633363732303634332c302e383733303133353732363436373034382c302e383734373132303436393134313337352c302e383736343033393530363430343532382c302e383738303839333437303034353536372c302e383739373638323938323138393334342c302e383831343430383635353439383631312c302e383833313037313039333337303737352c302e383834373637303839303132393438312c302e383836343230383633313231313137362c302e383838303638343839333334363832312c302e38383937313030323434373338392c302e383931333435353234353233333837342c302e383932393735303434363439303232322c302e38393435393836333932313432322c302e383936323136333631373935393435392c302e383937383238323635323030323634322c302e383939343334343031343737353038342c302e393031303334383231393337303733352c302e393032363239353737313631383431342c302e393034323138373137303232323530352c302e393035383032323930363930303231362c302e393037333830333436363531353437322c302e393038393532393332373230393537382c302e3931303532303039363035323837312c302e393132303831383833313534383336322c302e39313336333833333938393934382c302e393135313839353131353336333635322c302e393136373335343432373033353637322c302e393138323736313737343338393739362c302e3931393831313735393139313335342c302e393231333432323330383331303833352c302e393232383637363334363630373335362c302e393234333838303132343235333432342c302e393235393033343035333232343534392c302e393237343133383534303131393637322c302e393238393139333938363235373137372c302e393330343230303738373736383732392c302e393331393135393333353639313030372c302e3933333430373030313630353533372c302e393334383933333230393937353533352c302e393336333734393239333733333330362c302e393337383531383633383836323430342c302e393339333234313631323233303437312c302e393430373931383537363131393235342c302e393432323534393838383330333037322c302e393433373133353930323132353536322c302e393435313637363936363537343737362c302e393436363137333432363335363636352c302e393438303632353632313936373030332c302e3934393530333338383937363137352c302e3935303933393835363230323539372c302e393532333731393936373034313235312c302e393533373939383432393135313734312c302e393535323233343236383832383738382c302e393536363432373830323733343234352c302e393538303537393334333738323435382c302e393539343638393230313230303937342c302e3936303837353736383035393030312c302e393632323738353038333938303730322c302e393633363737313730393839323136362c302e3936353037313738353333383734312c302e393636343632333830363132383131362c302e393637383438393835363432383331362c302e393639323331363238393330363939362c302e393730363130333338363533393636332c302e393731393835313432363730383837352c302e393733333536303638353235333738312c302e393734373233313433343531383638372c302e393736303836333934333830303636362c302e393737343435383437393339363234362c302e393738383031353330343634373138382c302e3938303135333436373939383533382c302e3938313530313638363239373638362c302e393832383436323130383336353030382c302e393834313837303636383131323930352c302e3938353532343237393134343438382c302e393836383537383732343838373238322c302e393838313837383731323330383437382c302e393839353134323939343935383039352c302e393930383337313831313530353533322c302e393932313536353339383037373735392c302e393933343732333938383239363339372c302e393934373834373831333331343133372c302e393936303933373130313835303436342c302e393937333939323038303232363734332c302e393938373031323937323430303635332c
+
+=== math logarithm decimal sweep
+*=$1000
+.encoding "ascii"
+.for(var j=1;j<=256;j++){.text ""+log(j/257)+","}
+--> prg: 00102d352e35343930373630383438393532322c2d342e3835353932383930343333353237352c2d342e34353034363337393632323731312c2d342e3136323738313732333737353332392c2d332e393339363338313732343631313139362c2d332e373537333136363135363637313634372c2d332e363033313635393335383339393036362c2d332e3436393633343534333231353338342c2d332e333531383531353037353539303030352c2d332e3234363439303939313930313137342c2d332e313531313830383132303936383439342c2d332e303634313639343335313037323139332c2d322e3938343132363732373433333638332c2d322e393130303138373535323739393631322c2d322e383431303235383833373933303039362c2d322e373736343837333632363535343338352c2d322e3731353836323734303833393030342c2d322e3635383730343332363939393035352c2d322e363034363337313035373238373739342c2d322e3535333334333831313334313232392c2d322e353034353533363437313731373936362c2d322e3435383033333633313533363930342c2d322e34313335383138363839363630372c2d322e333731303232323534353437323734332c2d322e3333303230303236303032373031392c2d322e323930393739353436383733373337352c2d322e323533323339323138383930383930352c2d322e3231363837313537343732303031362c2d322e3138313738303235343930383734362c2d322e313437383738373033323333303634362c2d322e313135303838383830343130303733342c2d322e3038333334303138323039353439332c2d322e30353235363835323334323837342c2d322e303232373135353630323739303538352c2d312e393933373238303233343035383036312c2d312e393635353537313436343339313039372c2d312e393338313538313732323530393935352c2d312e3931313438393932353136383833342c2d312e383835353134343338373635353733332c2d312e383630313936363330373831323833342c2d312e383335353034303138313930393132312c2d312e383131343036343636363131383531352c2d312e373837383735393639323031363537352c2d312e373634383836343530393736393538362c2d312e373432343133353935313234392c2d312e373230343334363838343036313234382c2d312e363938393238343833313835313631322c2d312e3637373837353037333938373332392c2d312e363537323535373836373834353933322c2d312e363337303533303739343637303733372c2d312e363137323530343532313730383934312c2d312e353937383332333636333133373932362c2d312e353738373834313731333433303938312c2d312e353630303932303338333330393435332c2d312e3534313734323839393636323734392c2d312e353233373234333934313630303730342c2d312e353036303234383137303630363639362c2d312e343838363333303734333438383030352c2d312e343731353338363430393839353030342c2d312e3435343733313532323637333131392c2d312e343338323032323230373231393038352c2d312e343231393431363939383530313238322c2d312e3430353934313335383530333638372c2d312e3339303139333030313533353534382c2d312e333734363838383134393939353832362c2d312e333539343231333432383638373934352c2d312e333434333833343635353034323533372c2d312e333239353638333739373139313133312c2d312e333134393639353830323937393630342c2d312e3330303538303834323834353836312c2d312e323836333936323037383533393034342c2d312e323732343039393635383739313634362c2d312e323538363136363433373436383238372c2d312e323435303130393931363931303530312c2d312e323331353837393731333538393039332c2d312e323138333432373434363038383838362c2d312e3230353237303636333034313533362c2d312e313932333637323538323035363238322c2d312e313739363238323332343238313938312c2d312e313637303439343530323231333338322c2d312e3135343632363933303232323738312c2d312e313432333536383337363330393636372c2d312e313330323335343737303938363231382c2d312e313138323539323836303531393036332c2d312e313036343234383238343034393033342c2d312e3039343732383738383634313731322c2d312e3038333136373936363234303633362c2d312e303731373339323730343137303133322c2d312e30363034333937313531363330382c2d312e303439323636343134353634393534382c2d312e303338323136353738333738333639372c2d312e303237323837353037383436313739342c2d312e303136343736353931373431393633382c2d312e303035373831333032363235323135382c2d302e393935313939313933323934363738392c2d302e393834373237383933343237333833352c2d302e3937343336353130363339313833372c2d302e3936343130383630363232343634382c2d302e393533393536323334373630363239392c2d302e393433393035383938393037313238342c2d302e393333393535353638303533393630342c2d302e393234313033323731363130393438372c2d302e3931343334373039363636353538342c2d302e393034363835313835373533383437322c2d302e383935313135373334373337363936352c2d302e383835363336393930373833313532372c2d302e383736323437323530343333333133362c2d302e3836363934343835373737312c2d302e383537373238323032363636303736312c2d302e383438353935373139313032383033362c2d302e383339353435383833353832383835362c2d302e383330353737323133363030313235332c2d302e383231363838323636313832383739332c2d302e383132383737363336353030373234342c2d302e383034313433393536353331393639372c2d302e373935343835383933373838383535312c2d302e373836393032313530303937343633372c2d302e373738333931343630343239353535312c2d302e373639393532353931373833363930342c2d302e373631353834333432313133313733382c2d302e373533323835353339323938343738372c2d302e373435303535303430313631393633332c2d302e373336383931373239353232383032322c2d302e373238373934353139323930313832392c2d302e373230373632333437353932393138372c2d302e373132373934313737393433373431392c2d302e373034383838393938343336363238342c2d302e363937303435383230393735363032362c2d302e363839323633363830353333353437372c2d302e363831353431363334343339363337342c2d302e363733383738373631363934303638342c2d302e363636323734313632333038383439312c2d302e363538373236393536363733343635392c2d302e363531323336323834393434333038342c2d302e363433383031333036343536373930332c2d302e363336343231313939313539313637372c2d302e363239303935313539303637303934392c2d302e363231383232333939373338303135312c2d302e363134363032313531373634353238312c2d302e363037343333363632323835393135362c2d302e363030333136313934353137303531342c2d302e3539333234393032373239333935392c2d302e353836323331343534363335333132352c2d302e353739323632373835333139323139322c2d302e353732333432333432343734363435342c2d302e353635343639343633313836383833342c2d302e353538363433343938313136343833362c2d302e353531383633383131313331313034382c2d302e353435313239373738393439373630362c2d302e3533383434303739303739383936342c2d302e353331373936323438303830323935352c2d302e353235313935353634303438393433342c2d302e353138363338313633353032373834342c2d302e353132313233343832343831353930372c2d302e353035363530393637393735393733322c2d302e343939323230303737363435363832382c2d302e34393238333032373935343639313136362c2d302e34383634383130353138363832353239372c2d302e343830313731383832363734393838322c2d302e34373339303232363936363133393238372c2d302e34363736373137313939313037353638342c2d302e343631343739373439363632383335382c2d302e34353533323538383430383834353735332c2d302e34343932303936353730373130323134352c2d302e34343331333036313039393436333931332c2d302e34333730383832393635333836373635342c2d302e34333130383232373234373834363436352c2d302e343235313132313035343931393630392c2d302e34313931373733363939373231343633332c2d302e343133323737363437383434393538312c2d302e34303734313235323833393235363030342c2d302e34303135383136303830383137363638352c2d302e333935373834343930333937343430382c2d302e333930303230373835363830363930372c2d302e33383432393031313039373137303537332c2d302e3337383539323038393835373036382c2d302e33373239323633353233323133393036352c2d302e33363732393235333436303331333436362c2d302e333631363930323739303534343634382c2d302e333536313139323334303035303039352c2d302e3335303537393035333632393339342c2d302e333435303639333937383138343234342c2d302e33333935383939333230353337393838342c2d302e33333431343033323732383632333431362c2d302e3332383732303235393831363839352c2d302e333233333239343131313832303138362c2d302e333137393637343638303430363333322c2d302e33313236333431323230363532373036342c2d302e33303733323930363938333535373733342c2d302e333032303532303132373334373333362c2d302e323936383032363536383438353839392c2d302e32393135383037313238363734333832352c2d302e32383633383538393539393033333432362c2d302e323831323137393235383331383931372c2d302e32373630373635323633333134373330362c2d302e323730393631343235363634373032362c2d302e323635383732333536313537323331322c2d302e323630383039303534323030363834352c2d302e323535373731323630313730373237342c2d302e323530373538373138333437313833312c2d302e32343537373131373638333631343430352c2d302e32343038303833383734393430313530362c2d302e32333538373031303538353334333235322c2d302e32333039353630393130353130303334352c2d302e32323630363631303537353638313135352c2d302e32323131393939313631303536333836362c2d302e32313633353732393136323938353036382c2d302e323131353338303035313933393031382c2d302e323036373431383332393330343038382c2d302e32303139363835353431373737353131342c2d302e31393732313739353134313931353333332c2d302e313932343839383130323233323037342c2d302e31383737383339313931383537393436322c2d302e31383331303030363938373333363832372c2d302e31373834333830353637363735353639372c2d302e31373337393736373732313130353437372c2d302e31363931373837333133353437363032352c2d302e31363435383130323231303631333038322c2d302e31363030303433353530373837313930322c2d302e313535343438353338353432383538332c2d302e31353039313333383333373734363639332c2d302e313436333938373033303232393430332c2d302e31343139303433313334333531303130312c2d302e31333734333030333330343031373939322c2d302e31333239373536383236393037393936382c2d302e31323835343130383536323239333339332c2d302e31323431323630363734313338313731352c2d302e31313937333034353539343037373930382c2d302e31313533353430383133343039383030392c2d302e31313039393637373539373230323433382c2d302e31303636353833373433373334323632332c2d302e31303233333837313332323839303938332c2d302e30393830333736333133323935313932332c2d302e30393337353439363935333735313833382c2d302e30383934393035373037353130363038372c2d302e30383532343432373938363936303937382c2d302e30383130313539343337363030383835352c2d302e30373638303534313132323337343530352c2d302e303732363132353332393633373039312c2d302e30363834333731363135353332323834392c2d302e303634323739313531343034353634382c2d302e30363031333833353837333835333334322c2d302e30353630313436343135353436373133372c2d302e30353139303738353936303230313739382c2d302e3034373831373837343335303439323735362c2d302e30343337343435343839363238353639352c2d302e30333936383737343832363732343235382c2d302e30333536343733333837333032333736312c2d302e3033313632333138383433303531323138352c2d302e30323736313531363730333239373333382c2d302e30323336323331343537363334333539342c2d302e3031393634363939373338333739363533362c2d302e3031353638363539363136373639393530382c2d302e3031313734313831373837363638333137342c2d302e3030373831323533393733363739333632352c2d302e3030333839383634303431353635373330392c
+
+=== math logarithm range
+*=$1000
+.encoding "ascii"
+.for(var j=-1074;j<=1023;j+=41){.text ""+log(pow(2,j))+","}
+.text ""+log(0)+","+log(-1)+","+log(1/0)+","+log(1)+","+log(1+pow(2,-52))
+--> prg: 00102d3734342e343430303731393231333831322c2d3731362e303231303337353138343233362c2d3638372e363032303033313135343635382c2d3635392e3138323936383731323530382c2d3633302e373633393334333039353530322c2d3630322e333434383939393036353932342c2d3537332e393235383635353033363334372c2d3534352e3530363833313130303637372c2d3531372e303837373936363937373139322c2d3438382e36363837363232393437363134352c2d3436302e323439373237383931383033372c2d3433312e38333036393334383838343539352c2d3430332e343131363539303835383838322c2d3337342e393932363234363832393330342c2d3334362e353733353930323739393732372c2d3331382e313534353535383737303134392c2d3238392e373335353231343734303537312c2d3236312e333136343837303731303939342c2d3233322e38393734353236363831343136332c2d3230342e34373834313832363531383338382c2d3137362e303539333833383632323236312c2d3134372e36343033343934353932363833352c2d3131392e32323133313530353633313035392c2d39302e38303232383036353333353238342c2d36322e3338333234363235303339353037352c2d33332e39363432313138343734333733322c2d352e3534353137373434343437393536322c32322e3837333835363935383437383139362c35312e3239323839313336313433353935362c37392e37313139323537363433393337312c3130382e31333039363031363733353134372c3133362e35343939393435373033303932322c3136342e39363930323839373332363639372c3139332e33383830363333373632323437352c3232312e383037303937373739313832352c3235302e32323631333231383231343032352c3237382e3634353136363538353039382c3330372e30363432303039383830353537352c3333352e343833323335333931303133352c3336332e393032323639373933393731332c3339322e3332313330343139363932392c3432302e373430333338353939383836382c3434392e313539333733303032383434362c3437372e353738343037343035383032332c3530352e393937343431383038373630312c3533342e343136343736323131373137382c3536322e383335353130363134363735362c3539312e323534353435303137363333342c3631392e363733353739343230353931312c3634382e303932363133383233353438382c3637362e353131363438323236353036362c3730342e393330363832363239343634342c2d496e66696e6974792c4e614e2c496e66696e6974792c302c322e32323034343630343932353033313238452d3136
+
+=== math cube root signed range
+*=$1000
+.encoding "ascii"
+.for(var j=-1074;j<=1023;j+=41){.text ""+cbrt(-pow(2,j))+","}
+.text ""+cbrt(0)+","+cbrt(-1/0)+","+cbrt(0/0)+","+(1/cbrt(-0.0))
+--> prg: 00102d312e37303331383339333630303332363033452d3130382c2d322e323134383138353838303232333034452d3130342c2d322e383830313437373438303831393332452d3130302c2d332e373435333431303833373533373539452d39362c2d342e383730343337353831383839383931452d39322c2d362e333333353131383737343537383932452d38382c2d382e323336303932313433313438383436452d38342c2d312e30373130323035353037323930333138452d37392c2d312e33393237353339393037383434373134452d37352c2d312e38313131333538313537363533343235452d37312c2d322e33353531393930393832323732353136452d36372c2d332e30363236393834313439393739303835452d36332c2d332e393832373239373737383331313331452d35392c2d352e31373931333735383834353638323534452d35352c2d362e373334393435303339333232363531452d35312c2d382e373538313135343032303330313037452d34372c2d312e31333839303434303030373230303633452d34322c2d312e343831303330303736363333353039452d33382c2d312e393235393239393434333837323336452d33342c2d322e35303434373732363136303838343037452d33302c2d332e323536383139353830363839303437452d32362c2d342e323335313634373336323731353032452d32322c2d352e353037343033373431323739303331452d31382c2d372e313631383231393937303732333237452d31342c2d392e333133323235373436313534373835452d31302c2d312e32313130393038393034373836363739452d352c2d302e31353734393031333132333638353931352c2d323034382c2d322e36363332313730333237343937373145372c2d332e343633323434363131303937383937334531312c2d342e3530333539393632373337303439364531352c2d352e3835363437363138393539383933394531392c2d372e3631353735353433393436393431384532332c2d392e3930333532303331343238333034324532372c2d312e3238373835323733333635313436334533322c2d312e363734373232333331393938393839334533362c2d322e313737383037313438323934303036324534302c2d322e3833323031383131313032353738334534342c2d332e3638323735333335343635383035354534382c2d342e3738393034383536353230353930334535322c2d362e3232373637333638363239303134334535362c2d382e3039383436303237313335353230354536302c2d312e303533313232393136363835353731394536352c2d312e333639343739393236343134313237344536392c2d312e373830383730323437303837343035364537332c2d322e3331353834313738343734363332344537372c2d332e3031313531383230363139363330384538312c2d332e3931363137353038383436353834314538352c2d352e3039323538393934303833363231354538392c2d362e3632323339383536393934333932344539332c2d382e3631313736303039323334393739364539372c2d312e31313938373233373130383839303231453130322c302c2d496e66696e6974792c4e614e2c2d496e66696e697479
+
+=== math trig byte rounding
+*=$1000
+.fill 1024,round(127.5+127.5*sin(2*PI*i/1024))
+.fill 1024,round(127.5+127.5*cos(2*PI*i/1024))
+.fillword 1024,floor(32767*sin(toRadians(i*360/1024)))
+--> prg: 0010808081828383848586878788898a8a8b8c8d8e8e8f909191929394959596979898999a9b9b9c9d9e9e9fa0a1a2a2a3a4a5a5a6a7a7a8a9aaaaabacadadaeafb0b0b1b2b2b3b4b5b5b6b7b7b8b9bababbbcbcbdbebebfc0c0c1c2c2c3c4c4c5c6c6c7c8c8c9cacacbcbcccdcdcecfcfd0d0d1d2d2d3d3d4d5d5d6d6d7d7d8d9d9dadadbdbdcdcdddddededfe0e0e1e1e2e2e3e3e4e4e4e5e5e6e6e7e7e8e8e9e9eaeaeaebebecececededeeeeeeefeff0f0f0f1f1f1f2f2f2f3f3f3f4f4f4f5f5f5f6f6f6f6f7f7f7f8f8f8f8f9f9f9f9fafafafafafbfbfbfbfbfcfcfcfcfcfcfdfdfdfdfdfdfdfefefefefefefefefefefefffffffffffffffffffffffffffffffffffffffffffffffffffffffffffefefefefefefefefefefefdfdfdfdfdfdfdfcfcfcfcfcfcfbfbfbfbfbfafafafafaf9f9f9f9f8f8f8f8f7f7f7f6f6f6f6f5f5f5f4f4f4f3f3f3f2f2f2f1f1f1f0f0f0efefeeeeeeededecececebebeaeaeae9e9e8e8e7e7e6e6e5e5e4e4e4e3e3e2e2e1e1e0e0dfdededddddcdcdbdbdadad9d9d8d7d7d6d6d5d5d4d3d3d2d2d1d0d0cfcfcecdcdcccbcbcacac9c8c8c7c6c6c5c4c4c3c2c2c1c0c0bfbebebdbcbcbbbabab9b8b7b7b6b5b5b4b3b2b2b1b0b0afaeadadacabaaaaa9a8a7a7a6a5a5a4a3a2a2a1a09f9e9e9d9c9b9b9a999898979695959493929191908f8e8e8d8c8b8a8a898887878685848383828180807f7e7d7c7c7b7a797878777675757473727171706f6e6e6d6c6b6a6a696867676665646463626161605f5e5d5d5c5b5a5a595858575655555453525251504f4f4e4d4d4c4b4a4a49484847464545444343424141403f3f3e3d3d3c3b3b3a393938373736353534343332323130302f2f2e2d2d2c2c2b2a2a2929282827262625252424232322222121201f1f1e1e1d1d1c1c1b1b1b1a1a19191818171716161515151414131313121211111110100f0f0f0e0e0e0d0d0d0c0c0c0b0b0b0a0a0a090909090808080707070706060606050505050504040404040303030303030202020202020201010101010101010101010000000000000000000000000000000000000000000000000000000000010101010101010101010102020202020202030303030303040404040405050505050606060607070707080808090909090a0a0a0b0b0b0c0c0c0d0d0d0e0e0e0f0f0f10101111111212131313141415151516161717181819191a1a1b1b1b1c1c1d1d1e1e1f1f2021212222232324242525262627282829292a2a2b2c2c2d2d2e2f2f303031323233343435353637373839393a3b3b3c3d3d3e3f3f40414142434344454546474848494a4a4b4c4d4d4e4f4f505152525354555556575858595a5a5b5c5d5d5e5f606161626364646566676768696a6a6b6c6d6e6e6f707171727374757576777878797a7b7c7c7d7e7ffffffffffffffffffffffffffffffffefefefefefefefefefefefdfdfdfdfdfdfdfcfcfcfcfcfcfbfbfbfbfbfafafafafaf9f9f9f9f8f8f8f8f7f7f7f6f6f6f6f5f5f5f4f4f4f3f3f3f2f2f2f1f1f1f0f0f0efefeeeeeeededecececebebeaeaeae9e9e8e8e7e7e6e6e5e5e4e4e4e3e3e2e2e1e1e0e0dfdededddddcdcdbdbdadad9d9d8d7d7d6d6d5d5d4d3d3d2d2d1d0d0cfcfcecdcdcccbcbcacac9c8c8c7c6c6c5c4c4c3c2c2c1c0c0bfbebebdbcbcbbbabab9b8b7b7b6b5b5b4b3b2b2b1b0b0afaeadadacabaaaaa9a8a7a7a6a5a5a4a3a2a2a1a09f9e9e9d9c9b9b9a999898979695959493929191908f8e8e8d8c8b8a8a898887878685848383828180807f7e7d7c7c7b7a797878777675757473727171706f6e6e6d6c6b6a6a696867676665646463626161605f5e5d5d5c5b5a5a595858575655555453525251504f4f4e4d4d4c4b4a4a49484847464545444343424141403f3f3e3d3d3c3b3b3a393938373736353534343332323130302f2f2e2d2d2c2c2b2a2a2929282827262625252424232322222121201f1f1e1e1d1d1c1c1b1b1b1a1a19191818171716161515151414131313121211111110100f0f0f0e0e0e0d0d0d0c0c0c0b0b0b0a0a0a090909090808080707070706060606050505050504040404040303030303030202020202020201010101010101010101010000000000000000000000000000000000000000000000000000000000010101010101010101010102020202020202030303030303040404040405050505050606060607070707080808090909090a0a0a0b0b0b0c0c0c0d0d0d0e0e0e0f0f0f10101111111212131313141415151516161717181819191a1a1b1b1b1c1c1d1d1e1e1f1f2021212222232324242525262627282829292a2a2b2c2c2d2d2e2f2f303031323233343435353637373839393a3b3b3c3d3d3e3f3f40414142434344454546474848494a4a4b4c4d4d4e4f4f505152525354555556575858595a5a5b5c5d5d5e5f606161626364646566676768696a6a6b6c6d6e6e6f707171727374757576777878797a7b7c7c7d7e7f7f8081828383848586878788898a8a8b8c8d8e8e8f909191929394959596979898999a9b9b9c9d9e9e9fa0a1a2a2a3a4a5a5a6a7a7a8a9aaaaabacadadaeafb0b0b1b2b2b3b4b5b5b6b7b7b8b9bababbbcbcbdbebebfc0c0c1c2c2c3c4c4c5c6c6c7c8c8c9cacacbcbcccdcdcecfcfd0d0d1d2d2d3d3d4d5d5d6d6d7d7d8d9d9dadadbdbdcdcdddddededfe0e0e1e1e2e2e3e3e4e4e4e5e5e6e6e7e7e8e8e9e9eaeaeaebebecececededeeeeeeefeff0f0f0f1f1f1f2f2f2f3f3f3f4f4f4f5f5f5f6f6f6f6f7f7f7f8f8f8f8f9f9f9f9fafafafafafbfbfbfbfbfcfcfcfcfcfcfdfdfdfdfdfdfdfefefefefefefefefefefeffffffffffffffffffffffffffff0000c90092015b022403ed03b6047e0547061007d907a1086a09320afb0ac30b8b0c530d1b0ee30eab0f721039110012c7128e1355141b15e115a7166d173318f818bd19821a461b0b1ccf1c931d561e191fdc1f9f2061212322e422a62367242725e725a72667272628e528a329612a1e2bdb2b982c542d102ecc2e862f4130fb30b4316d322633de3396344d350336b9366f372438d8388c393f3af23aa43b563c073db73d673e163fc53f73402041cd4179422543d0437a442345cc4574461c47c34769480e49b349574afa4a9d4b3f4ce04c804d204ebf4e5d4ffa4f97503351ce51685201539a533254c9545f55f45589561d57b0574258d3586359f359815a0f5b9c5b285cb35c3d5dc65d4f5ed65e5d5fe25f6760eb606e61f0617162f1627063ee636b64e7646265dd655666ce664567bc673168a56819698b69fc696c6adb6a4a6bb76b236c8e6cf86c616dc96d306e956efa6e5e6fc06f22708270e17040719d71f9715472ae7206735e73b5730a745e74b17403755475a475f37540768d76d87622776b77b377f9773f788378c678087949798979c779047a417a7c7ab57aee7a257b5c7b917bc47bf77b297c597c887cb67ce27c0e7d387d617d897db07dd57df97d1c7e3e7e5e7e7e7e9c7eb97ed47eef7e087f207f377f4c7f617f747f867f967fa67fb47fc17fcd7fd77fe07fe87fef7ff57ff97ffc7ffe7fff7ffe7ffc7ff97ff57fef7fe87fe07fd77fcd7fc17fb47fa67f967f867f747f617f4c7f377f207f087fef7ed47eb97e9c7e7e7e5e7e3e7e1c7ef97dd57db07d897d617d387d0e7de27cb67c887c597c297cf77bc47b917b5c7b257bee7ab57a7c7a417a047ac779897949790879c67883783f78f977b3776b772277d8768d764076f375a47554750375b1745e740a74b5735e730673ae725472f9719d714071e17082702270c06f5e6ffa6e956e306ec96d616df86c8e6c236cb76b4a6bdb6a6c6afc698b691969a5683168bc674567ce665666dd656265e7646b64ee637063f1627162f0616e61eb606760e25f5d5fd65e4f5ec65d3d5db35c285c9c5b0f5b815af3596359d3584258b0571d578956f4555f55c95432549a5301536852ce5133519750fa4f5d4fbf4e204e804de04c3f4c9d4bfa4a574ab3490e496948c3471c477446cc4523457a44d04325437942cd4120417340c53f163f673eb73d073d563ca43bf23a3f3a8c39d83824386f37b93603364d359634de3326336d32b431fb304130862fcc2e102e542d982cdb2b1e2b612aa329e52826286727a726e72527256724a623e422232261219f20dc1f191f561e931dcf1c0b1c461b821abd19f81833186d17a716e1151b1555148e13c712001239117210ab0fe30e1b0e530d8b0cc30bfb0a320a6a09a108d907100747067e05b604ed0324035b029201c900000036ff6dfea4fddbfc12fc49fb81fab8f9eff826f85ef795f6cdf504f53cf474f3acf2e4f11cf154f08defc6eeffed38ed71ecaaebe4ea1eea58e992e8cce707e742e67de5b9e4f4e330e36ce2a9e1e6e023e060df9ededcdd1bdd59dc98dbd8da18da58d998d8d9d71ad75cd69ed5e1d424d467d3abd2efd133d179d0becf04cf4bce92cdd9cc21cc69cbb2cafcc946c990c8dbc727c773c6c0c50dc55bc4a9c3f8c248c298c1e9c03ac08cbfdfbe32be86bddabc2fbc85bbdcba33ba8bb9e3b83cb896b7f1b64cb6a8b505b562b4c0b31fb37fb2dfb140b1a2b005b068afccae31ae97adfeac65accdab36aba0aa0baa76a9e2a84fa8bda72ca79ca60ca67ea5f0a463a4d7a34ca3c2a239a2b0a129a1a2a01da0989f149f919e0f9e8e9d0e9d8f9c119c949b189b9d9a229aa9993199ba984398ce975a97e6967496039693952495b5944894dc93719307939e923692cf916a910591a1903f90dd8f7d8f1e8fbf8e628e068eab8d518df98ca18c4a8cf58ba18b4e8bfc8aab8a5b8a0c8abf8972892789dd8894884c880688c0877c873987f786b68676863886fb85be8583854a851185da84a3846e843b840884d683a683778349831d83f182c7829e8276824f822a820682e381c181a1818181638146812b811081f780df80c880b3809e808b807980698059804b803e80328028801f80178010800a8006800380018001800180038006800a80108017801f80288032803e804b805980698079808b809e80b380c880df80f78010812b81468163818181a181c181e38106822a824f8276829e82c782f1821d8349837783a683d68308843b846e84a384da8411854a858385be85fb8538867686b686f78639877c87c08706884c889488dd8827897289bf890c8a5b8aab8afc8a4e8ba18bf58b4a8ca18cf98c518dab8d068e628ebf8e1e8f7d8fdd8f3f90a19005916a91cf9136929e9207937193dc934894b5942495939503967496e6965a97ce974398ba983199a999229a9d9a189b949b119c8f9c0e9d8e9d0f9e919e149f989f1da0a2a029a1b0a139a2c2a24ca3d7a363a4f0a47ea50ca69ca62ca7bda74fa8e2a876a90baaa0aa36abcdab65acfeac97ad31aeccae68af05b0a2b040b1dfb17fb21fb3c0b362b405b5a8b54cb6f1b696b73cb8e3b88bb933badcba85bb2fbcdabc86bd32bedfbe8cbf3ac0e9c098c148c2f8c2a9c35bc40dc5c0c573c627c7dbc790c846c9fcc9b2ca69cb21ccd9cc92cd4bce04cfbecf79d033d1efd1abd267d324d4e1d49ed55cd61ad7d9d798d858d918dad8da98db59dc1bdddcdd9ede60df23e0e6e0a9e16ce230e3f4e3b9e47de542e607e7cce792e858e91eeae4eaaaeb71ec38edffedc6ee8def54f01cf1e4f1acf274f33cf404f5cdf595f65ef726f8eff8b8f981fa49fb12fcdbfca4fd6dfe36ff
+
+=== command_size_all_opcodes
+*=$1000
+.fill 256,asmCommandSize(i)
+.byte asmCommandSize(-1),asmCommandSize(256),asmCommandSize(STA_IZPY),asmCommandSize(LDA_ABS)
+--> prg: 00100102ff020202020201020102030303030202ff02020202020103ff03030303030302ff020202020201020102030303030202ff02ff0202020103ff03ff0303030102ff02ff02020201020102030303030202ff02ff0202020103ff03ff0303030102ff02ff02020201020102030303030202ff02ff0202020103ff03ff0303030202ff020202020201ff0102030303030202ff02020202020103010303030303020202020202020201020102030303030202ff020202020201030103030303030202ff020202020201020102030303030202ff02ff0202020103ff03ff0303030202ff020202020201020102030303030202ff02ff0202020103ff03ff030303ffff0203
+
+=== escaped_string_codes
+*=$1000
+.text @"ABC\$41\$01\b\f\r\t\\\""
+--> prg: 0010414243410108d38d095c22
+
+=== escaped_string_unknown
+*=$1000
+.text @"\q"
+--> error Syntax | Unknown escape code
+
+=== segmentout_forward
+*=$1000
+.segmentout [segments="Z"]
+.byte *-start
+start: nop
+.segment Z [start=$20]
+lda #3
+sta $d020
+--> prg: 0010a9038d20d0ffea
+
+=== segmentout_repeat
+*=$1000
+.segmentout [segments="S"]
+.segmentout [segments="S"]
+.segment S [start=$8000]
+.byte 5
+--> prg: 00100505
+
+=== segmentout_missing
+*=$1000
+.segmentout [segments="X"]
+--> error UnknownSegment | Subsegment 'X' not defined.
+
+=== segmentout_type
+*=$1000
+.segmentout [segments="X",type="prg"]
+.segment X [start=2]
+.byte 5
+--> error UnknownParameter | Unknown parameter
+
+=== segmentout_raw_byte
+*=$1000
+.segmentout [segments="S"]
+.segment S [start=2]
+.encoding "screencode_upper"
+.text @"\$41\$0a\$ff"
+.byte @"\$50".charAt(0)
+--> prg: 0010410aff50
+
+=== segmentout_combined
+*=$1000
+.segmentout [segments="B,A",allowOverlap]
+.segment A [start=2]
+.byte 1,2
+.segment B [start=3]
+.byte 3,4
+--> prg: 0010010204
+
+=== segmentout_overlap
+*=$1000
+.segmentout [segments="A,B"]
+.segment A [start=2]
+.byte 1,2
+.segment B [start=3]
+.byte 3,4
+--> error SegmentOverlap | In segment '<<.segmentout:0>>' the memoryblock 'A' ($0002-$0003) overlaps 'B' ($0003-$0004)
+
+=== segmentout_pad
+*=$1000
+.segmentout [segments="A",fillByte=7,fill,min=1,max=5]
+.segment A [start=2]
+.byte 5
+--> prg: 00100705070707
+
+=== segmentout_gap_virtual
+*=$1000
+.segmentout [segments="A"]
+.segment A [start=2]
+.byte 1
+*=4 virtual
+.byte 2
+*=6
+.byte 3
+--> prg: 00100100000003
+
+=== segmentout_nested
+*=$1000
+.segmentout [segments="A"]
+.segment A [start=2]
+.segmentout [segments="B"]
+.segment B [start=4]
+.byte 4
+--> prg: 001004
+
+=== segmentout_cycle
+*=$1000
+.byte 1
+.segmentout [segments="A"]
+.segment A [start=2]
+.segmentout [segments="B"]
+.segment B [start=4]
+.segmentout [segments="A"]
+--> error CircularSegment | Made no progress and can't solve the program.. You should have gotten an error. Contact the author!
+
+=== segmentout_prg
+*=$1000
+.segmentout [prgFiles="bin.dat",segments="A"]
+.segment A [start=$205]
+.byte 5
+--> prg: 00100304050605
+
+=== segment_prg
+*=$1000
+.segmentout [segments="A"]
+.segment A [prgFiles="bin.dat"]
+--> prg: 001003040506
+
+=== segmentout_missing_prg
+*=$1000
+.segmentout [prgFiles="no.prg"]
+--> error FileRead | Can't open file 'no.prg'
+
+=== filemodify_unknown
+*=$1000
+.filemodify Missing(7)
+.byte 1
+--> error PluginExecution | Unknown modifyer: Missing
+
+=== namespace_call_extension
+*=$1000
+.namespace A { .var x=2
+.namespace B { .function get(n){.return x+n} } }
+.byte A.B.get(3)
+--> prg: 001005 | rejected: Unknown function : get
+
+=== nested_closure_extension
+*=$1000
+.function f(a) { .var z=List().add(a)
+.function g(b){.eval z.add(b)
+.return z}
+.return g(a+1) }
+.byte f(4).get(1),f(7).get(0)
+--> prg: 00100507 | rejected: Invalid directive
+
+=== lexical_scope_2
+*=$1000
+.namespace A { .var x=2
+.namespace B { .function @get(n){.return x+n} } }
+.byte get(3)
+--> prg: 001005
+
+=== lexical_scope_4
+*=$1000
+.function fact(n) { .if (n<2) .return 1
+.return n*fact(n-1) }
+.word fact(6)
+--> prg: 0010d002
+
+=== lexical_scope_5
+*=$1000
+.function fib(n) { .if (n<2) .return n
+.return fib(n-1)+fib(n-2) }
+.byte fib(8)
+--> prg: 001015
+
+=== lexical_scope_7
+*=$1000
+.var a=List().add(1)
+.var b=Hashtable().put("a",a)
+.eval b.get("a").add(5)
+.byte a.get(1)
+--> prg: 001005
+
+=== lexical_scope_9
+*=$1000
+.function f(n) { .if (n==0) .return 0
+.return g(n-1)+1 }
+.function g(n){.if(n==0) .return 1
+.return f(n-1)+1}
+.byte f(7)
+--> prg: 001008
+
+=== lexical_scope_11
+*=$1000
+.var x=2
+.function f(x) { .return @x+x }
+.byte f(5)
+--> prg: 001007
+
+=== function_fill_extension
+*=$1000
+.byte 1
+.function f(x) {
+    .fill 3,x
+    .return x
+}
+.byte f(2)
+--> prg: 00100102020202 | rejected: Invalid directive
+
+=== function_align_extension
+*=$1000
+.byte 1
+.function f(x) {
+    .align 4
+    .return x
+}
+.byte f(2)
+--> prg: 00100100000002 | rejected: Invalid directive
+
+=== function_fillword_extension
+*=$1000
+.byte 1
+.function f(x) {
+    .fillword 2,x
+    .return x
+}
+.byte f(2)
+--> prg: 0010010200020002 | rejected: Invalid directive
+
+=== function_lohifill_extension
+*=$1000
+.byte 1
+.function f(x) {
+    .lohifill 2,x
+    .return x
+}
+.byte f(2)
+--> prg: 0010010202000002 | rejected: Invalid directive

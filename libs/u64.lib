@@ -1,0 +1,96 @@
+// Ultimate 64 & 1541 Ultimate-II+ Hardware Register Library for Dropkick
+// Include with: #import "../libs/u64.lib" (or pass -libdir libs and #import "u64.lib")
+
+#importonce
+
+// ---------------------------------------------------------------------------
+// Ultimate 64 Turbo CPU Control ($d030 - $d031)
+// ---------------------------------------------------------------------------
+.const U64_TURBO_ENABLE       = $d030  // Bit 0: 0 = 1 MHz + badlines, 1 = menu turbo
+.const U64_TURBO_CONTROL      = $d031  // Bits 0..3: speed (0=1MHz .. 15=max), Bit 7: no badlines
+.const U64_TURBO_1MHZ         = $00
+.const U64_TURBO_MAX          = $0f
+.const U64_TURBO_NO_BADLINES  = $80
+
+// ---------------------------------------------------------------------------
+// Ultimate Command Interface (UCI, $df1c - $df1f)
+// ---------------------------------------------------------------------------
+.const UCI_CONTROL            = $df1c  // Write: bit0=push, bit1=data_ack, bit2=abort, bit3=clr_err
+.const UCI_STATUS             = $df1c  // Read:  command/response/status FIFO state
+.const UCI_CMD_DATA           = $df1d  // Write: command byte
+.const UCI_ID                 = $df1d  // Read:  $c9 (or $49 if IRQ pending) when UCI is enabled
+.const UCI_RESP_DATA          = $df1e  // Read:  response payload byte
+.const UCI_STATUS_DATA        = $df1f  // Read:  ASCII status message byte
+.const UCI_ID_MASK            = $7f
+.const UCI_ID_SIGNATURE       = $49    // ($c9 & $7f) == $49
+
+// ---------------------------------------------------------------------------
+// REU (RAM Expansion Unit) DMA Registers ($df00 - $df0a)
+// Supported natively by Ultimate 64 and 1541 Ultimate-II+ (up to 16 MiB).
+// ---------------------------------------------------------------------------
+.const REU_STATUS             = $df00
+.const REU_COMMAND            = $df01
+.const REU_C64_LO             = $df02
+.const REU_C64_HI             = $df03
+.const REU_ADDR_LO            = $df04
+.const REU_ADDR_HI            = $df05
+.const REU_BANK               = $df06
+.const REU_LEN_LO             = $df07
+.const REU_LEN_HI             = $df08
+.const REU_IMR                = $df09
+.const REU_ACR                = $df0a  // Bit 7: fix C64 addr, Bit 6: fix REU addr
+
+.const REU_CMD_C64_TO_REU     = $90    // Immediate execute, no autoload, C64 -> REU
+.const REU_CMD_REU_TO_C64     = $91    // Immediate execute, no autoload, REU -> C64
+.const REU_CMD_SWAP           = $92    // Immediate execute, swap C64 <-> REU
+.const REU_CMD_VERIFY         = $93    // Immediate execute, verify C64 == REU
+
+// ---------------------------------------------------------------------------
+// SID / Dual UltiSID Base Addresses
+// ---------------------------------------------------------------------------
+.const SID1                   = $d400
+.const SID2_D420              = $d420  // Common stereo UltiSID address
+.const SID2_D500              = $d500  // Alternate stereo UltiSID address
+
+// ---------------------------------------------------------------------------
+// Helper Macros
+// ---------------------------------------------------------------------------
+
+// Set Ultimate 64 turbo speed (when U64 Turbo Control = "U64 Turbo Registers").
+// Example: U64SetTurbo(U64_TURBO_MAX | U64_TURBO_NO_BADLINES)
+.macro U64SetTurbo(value) {
+        lda #value
+        sta U64_TURBO_CONTROL
+}
+
+// Execute an immediate REU DMA transfer between C64 RAM and REU RAM.
+// `reuAddr24` is a 24-bit REU byte address ($000000..$ffffff).
+// `acr` is $00 for normal copy, $40 to repeat a single REU byte (fast fill).
+.macro ReuTransfer(c64Addr, reuAddr24, length, cmd, acr) {
+        lda #<c64Addr
+        sta REU_C64_LO
+        lda #>c64Addr
+        sta REU_C64_HI
+        lda #(reuAddr24 & $ff)
+        sta REU_ADDR_LO
+        lda #((reuAddr24 >> 8) & $ff)
+        sta REU_ADDR_HI
+        lda #((reuAddr24 >> 16) & $ff)
+        sta REU_BANK
+        lda #<length
+        sta REU_LEN_LO
+        lda #>length
+        sta REU_LEN_HI
+        lda #acr
+        sta REU_ACR
+        lda #cmd
+        sta REU_COMMAND
+}
+
+.macro ReuCopyToReu(c64Addr, reuAddr24, length) {
+        ReuTransfer(c64Addr, reuAddr24, length, REU_CMD_C64_TO_REU, $00)
+}
+
+.macro ReuCopyFromReu(c64Addr, reuAddr24, length) {
+        ReuTransfer(c64Addr, reuAddr24, length, REU_CMD_REU_TO_C64, $00)
+}

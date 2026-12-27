@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>dropkick — Browser WebAssembly C64 Assembler</title>
+  <style>
+    :root {
+      --bg: #12131c;
+      --panel: #1b1e2e;
+      --border: #313652;
+      --text: #e6e8f2;
+      --muted: #98a0be;
+      --accent: #70a4b2;
+      --ok: #9ad284;
+      --err: #e06c75;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px;
+      background: var(--bg);
+      color: var(--text);
+      font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    header { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; }
+    h1 { margin: 0; font-size: 20px; color: var(--accent); }
+    .hint { color: var(--muted); font-size: 12px; }
+    .grid { display: grid; grid-template-columns: 1.4fr 1fr; gap: 16px; }
+    @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    textarea {
+      width: 100%;
+      min-height: 360px;
+      background: #0e1018;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 12px;
+      font: inherit;
+      resize: vertical;
+    }
+    .actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    button {
+      background: var(--accent);
+      color: #0b0d14;
+      border: 0;
+      border-radius: 6px;
+      padding: 8px 14px;
+      font: inherit;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    button.secondary { background: #2d334d; color: var(--text); }
+    input {
+      background: #0e1018;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 7px 10px;
+      font: inherit;
+    }
+    .u64bar {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      flex-wrap: wrap;
+      padding-top: 8px;
+      border-top: 1px solid var(--border);
+    }
+    pre {
+      margin: 0;
+      background: #0e1018;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 10px;
+      overflow: auto;
+      max-height: 220px;
+      white-space: pre-wrap;
+    }
+    .ok { color: var(--ok); }
+    .err { color: var(--err); }
+    .banner {
+      display: none;
+      margin-bottom: 16px;
+      padding: 12px 14px;
+      border: 1px solid var(--err);
+      border-radius: 8px;
+      background: #271820;
+      color: var(--text);
+    }
+    .banner code {
+      display: block;
+      margin-top: 8px;
+      padding: 8px 10px;
+      background: #0e1018;
+      border-radius: 6px;
+      white-space: pre;
+      overflow-x: auto;
+    }
+    footer { margin-top: 16px; color: var(--muted); font-size: 12px; }
+  </style>
+</head>
+<body>
+  <!--
+    Run locally with the helper script (builds dropkick-wasm if needed):
+      ./examples/web/serve.sh
+    Or manually from the repository root:
+      cargo build --release --target wasm32-unknown-unknown -p dropkick-wasm
+      python3 -m http.server 8080 --bind 127.0.0.1
+    Then open http://127.0.0.1:8080/examples/web/
+  -->
+  <header>
+    <h1>dropkick &middot; WebAssembly C64 Assembler</h1>
+    <div class="hint">Zero server backend &mdash; compiles 6502/6510 directly in your browser</div>
+  </header>
+
+  <div id="fileBanner" class="banner">
+    <strong class="err">Opened via <code>file://</code> &mdash; browser CORS blocks ES modules and WebAssembly fetch.</strong>
+    Run the local helper script from the repository root instead:
+    <code>./examples/web/serve.sh
+# then open http://127.0.0.1:8080/examples/web/</code>
+  </div>
+
+  <div class="grid">
+    <section class="card">
+      <label for="source"><strong>main.asm</strong></label>
+      <textarea id="source" spellcheck="false">// Assemble right in your browser with dropkick_wasm.wasm!
+BasicUpstart2(start)
+
+        * = $1000 "Main"
+start:
+        lda #BLUE
+        sta $d020
+        lda #BLACK
+        sta $d021
+
+        ldx #msgEnd - msg - 1
+!loop:
+        lda msg,x
+        eor #$55
+        sta $0400 + 12 * 40 + 7,x
+        dex
+        bpl !loop-
+        jmp *
+
+// JS callback modifier registered from the browser page:
+msg:
+        .modify XorMask($55) {
+            .text "assembled in webassembly!"
+        }
+msgEnd:
+</textarea>
+      <div class="actions">
+        <button id="btnAssemble" disabled>Assemble</button>
+        <button id="btnDownload" disabled>Download main.prg</button>
+        <span id="status" class="hint">Loading dropkick_wasm.wasm...</span>
+      </div>
+      <div class="u64bar">
+        <strong>Ultimate 64:</strong>
+        <input id="u64Host" type="text" placeholder="192.168.1.64" size="16" aria-label="Ultimate 64 host" />
+        <input id="u64Password" type="password" placeholder="password (optional)" size="16" aria-label="Ultimate 64 password" />
+        <button id="btnU64Run" disabled>Run on U64</button>
+        <button id="btnU64Reset" class="secondary">Reset U64</button>
+        <span id="u64Status" class="hint"></span>
+      </div>
+    </section>
+
+    <section class="card">
+      <strong>Symbols (.sym)</strong>
+      <pre id="symbols">(assemble to view symbols)</pre>
+      <strong>PRG Hex Dump</strong>
+      <pre id="hexdump">(assemble to view bytes)</pre>
+    </section>
+  </div>
+
+  <footer>
+    Run locally: <code>./examples/web/serve.sh</code> &rarr; <code>http://127.0.0.1:8080/examples/web/</code>
+  </footer>
+
+  <!-- Plain non-module script runs even on file:// where ES modules are blocked by CORS -->
+  <script>
+    if (window.location.protocol === "file:") {
+      document.getElementById("fileBanner").style.display = "block";
+      var st = document.getElementById("status");
+      st.className = "err";
+      st.textContent = "Serve over HTTP (file:// is blocked by browser CORS).";
+    }
+  </script>
+
+  <script type="module">
+    import { DropkickWasm } from "../../crates/dropkick-wasm/js/dropkick.mjs";
+
+    const sourceEl = document.getElementById("source");
+    const statusEl = document.getElementById("status");
+    const symbolsEl = document.getElementById("symbols");
+    const hexdumpEl = document.getElementById("hexdump");
+    const btnAssemble = document.getElementById("btnAssemble");
+    const btnDownload = document.getElementById("btnDownload");
+    const u64HostEl = document.getElementById("u64Host");
+    const u64PasswordEl = document.getElementById("u64Password");
+    const btnU64Run = document.getElementById("btnU64Run");
+    const btnU64Reset = document.getElementById("btnU64Reset");
+    const u64StatusEl = document.getElementById("u64Status");
+
+    let dk = null;
+    let lastPrg = null;
+
+    u64HostEl.value = localStorage.getItem("dropkick_u64_host") || "";
+    u64HostEl.addEventListener("input", () => {
+      localStorage.setItem("dropkick_u64_host", u64HostEl.value.trim());
+    });
+
+    function formatHex(bytes) {
+      const lines = [];
+      for (let i = 0; i < bytes.length; i += 16) {
+        const off = i.toString(16).padStart(4, "0");
+        const chunk = Array.from(bytes.slice(i, i + 16))
+          .map((b) => b.toString(16).padStart(2, "0"))
+          .join(" ");
+        lines.push(`${off}: ${chunk}`);
+      }
+      return lines.join("\n");
+    }
+
+    function runAssemble() {
+      if (!dk) return;
+      const t0 = performance.now();
+      try {
+        dk.clearFiles();
+        dk.addFile("main.asm", sourceEl.value);
+        lastPrg = dk.assemble("main.asm");
+        const elapsed = (performance.now() - t0).toFixed(2);
+        statusEl.className = "ok";
+        statusEl.textContent = `OK: ${lastPrg.length} bytes (${elapsed} ms)`;
+        symbolsEl.textContent = dk.lastSymbols() || "(no user labels)";
+        hexdumpEl.textContent = formatHex(lastPrg);
+        btnDownload.disabled = false;
+        btnU64Run.disabled = false;
+      } catch (err) {
+        lastPrg = null;
+        btnDownload.disabled = true;
+        btnU64Run.disabled = true;
+        statusEl.className = "err";
+        statusEl.textContent = String(err.message || err);
+        symbolsEl.textContent = "";
+        hexdumpEl.textContent = "";
+      }
+    }
+
+    btnAssemble.addEventListener("click", runAssemble);
+    btnDownload.addEventListener("click", () => {
+      if (!lastPrg) return;
+      const blob = new Blob([lastPrg], { type: "application/octet-stream" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "main.prg";
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+
+    async function callU64(endpoint, method, body) {
+      const host = u64HostEl.value.trim();
+      if (!host) {
+        u64StatusEl.className = "err";
+        u64StatusEl.textContent = "Enter your Ultimate 64 IP/hostname first.";
+        return;
+      }
+      u64StatusEl.className = "hint";
+      u64StatusEl.textContent = `Sending to ${host}...`;
+      const headers = { "X-U64-Host": host };
+      if (u64PasswordEl.value) headers["X-Password"] = u64PasswordEl.value;
+      try {
+        const resp = await fetch(endpoint, { method, headers, body });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          const hint = resp.status === 403 ? " (check U64 password)" : "";
+          throw new Error((data.error || `HTTP ${resp.status}`) + hint);
+        }
+        u64StatusEl.className = "ok";
+        u64StatusEl.textContent = body
+          ? `Sent ${body.length} bytes to ${host} (run_prg)`
+          : `Reset sent to ${host}`;
+      } catch (err) {
+        u64StatusEl.className = "err";
+        u64StatusEl.textContent = String(err.message || err);
+      }
+    }
+
+    btnU64Run.addEventListener("click", () => {
+      if (lastPrg) callU64("/u64/run_prg", "POST", lastPrg);
+    });
+    btnU64Reset.addEventListener("click", () => {
+      callU64("/u64/reset", "PUT", undefined);
+    });
+
+    try {
+      const resp = await fetch("../../target/wasm32-unknown-unknown/release/dropkick_wasm.wasm");
+      if (!resp.ok) {
+        throw new Error(`HTTP ${resp.status} — build dropkick-wasm and serve from repo root`);
+      }
+      dk = await DropkickWasm.instantiate(await resp.arrayBuffer());
+      dk.registerModifier("XorMask", (bytes, args) => {
+        const key = Number(args[0] ?? 0) & 0xff;
+        return bytes.map((b) => b ^ key);
+      });
+      btnAssemble.disabled = false;
+      runAssemble();
+    } catch (err) {
+      statusEl.className = "err";
+      statusEl.textContent = `Failed to load WASM: ${err.message || err}`;
+    }
+  </script>
+</body>
+</html>

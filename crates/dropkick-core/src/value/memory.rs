@@ -1,0 +1,111 @@
+//! Thread-local accounting and shared storage for script strings.
+use std::cell::Cell;
+use std::rc::Rc;
+
+thread_local! {
+    static VALUE_BYTES: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Approximate memory used by all live strings, lists, hashtables and structs on this thread.
+pub fn live_value_bytes() -> usize {
+    VALUE_BYTES.get()
+}
+
+/// Approximate memory held by one value; given back when the value is dropped.
+#[derive(Debug, Default)]
+pub(super) struct Footprint(Cell<usize>);
+
+impl Footprint {
+    pub(super) fn new(bytes: usize) -> Self {
+        let footprint = Self::default();
+        footprint.grow(bytes);
+        footprint
+    }
+
+    pub(super) fn grow(&self, bytes: usize) {
+        self.0.set(self.0.get().saturating_add(bytes));
+        VALUE_BYTES.set(VALUE_BYTES.get().saturating_add(bytes));
+    }
+
+    pub(super) fn shrink(&self, bytes: usize) {
+        let bytes = bytes.min(self.0.get());
+        self.0.set(self.0.get() - bytes);
+        VALUE_BYTES.set(VALUE_BYTES.get().saturating_sub(bytes));
+    }
+}
+
+impl Drop for Footprint {
+    fn drop(&mut self) {
+        self.shrink(self.0.get());
+    }
+}
+
+/// Script string. Copies share the text, and its size counts towards the memory limit.
+#[derive(Debug, Clone)]
+pub struct Text(Rc<TextData>);
+
+#[derive(Debug)]
+struct TextData {
+    text: String,
+    // Java substring can split a surrogate pair. Keep the exact units only
+    // when the slice cannot be represented by a Rust string.
+    raw: Option<Vec<u16>>,
+    _footprint: Footprint,
+}
+
+impl Text {
+    pub fn into_string(self) -> String {
+        Rc::try_unwrap(self.0).map_or_else(|shared| shared.text.clone(), |data| data.text)
+    }
+    pub(crate) fn from_units(units: Vec<u16>) -> Self {
+        match String::from_utf16(&units) {
+            Ok(text) => text.into(),
+            Err(_) => {
+                let text = String::from_utf16_lossy(&units);
+                let footprint = Footprint::new(text.len() + units.capacity() * 2);
+                Self(Rc::new(TextData {
+                    text,
+                    raw: Some(units),
+                    _footprint: footprint,
+                }))
+            }
+        }
+    }
+    pub(crate) fn has_raw_units(&self) -> bool {
+        self.0.raw.is_some()
+    }
+    pub(crate) fn units(&self) -> impl Iterator<Item = u16> + '_ {
+        let text = if self.has_raw_units() {
+            ""
+        } else {
+            self.0.text.as_str()
+        };
+        text.encode_utf16()
+            .chain(self.0.raw.iter().flatten().copied())
+    }
+}
+
+impl From<String> for Text {
+    fn from(text: String) -> Self {
+        let footprint = Footprint::new(text.len());
+        Self(Rc::new(TextData {
+            text,
+            raw: None,
+            _footprint: footprint,
+        }))
+    }
+}
+
+impl std::ops::Deref for Text {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.0.text
+    }
+}
+
+impl PartialEq for Text {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0) || (**self == **other && self.0.raw == other.0.raw)
+    }
+}

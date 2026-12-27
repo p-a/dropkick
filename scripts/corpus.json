@@ -1,0 +1,775 @@
+{
+  "keremaktug/c64programming": {
+    "revision": "cda751bec26c32536569bbee9c7e0df245a41636",
+    "sources": {
+      "01.first_c64_prog.asm": "97f8a907e5211b30cc9543bebf4892e2d1c6fc8035604a632f2afc0f7845015f",
+      "02.print_single_character.asm": "7644e0296563ad5847a8f79d99c8099924563619e687917332bfcb22cc9fed93",
+      "03.change_character_color.asm": "035d4cbfb0b8c1dd6c962be0d79678ead1630f2942329cbc6f52bf719dfa3c7c",
+      "04.change_background_color.asm": "e232cd5a2c36f7db16e50c8fa4316d05e7375b8440f67c4add95619c0215ed01",
+      "05.change_border_color.asm": "f2bd73d93956681b5d218478e9ef4eceb54b36fde7162d27df996d159e2875bc",
+      "06.working_with_register_a.asm": "bccf7af3f48853d7719e1494eae07ea1defb642a7aed2d7ebac6cad9ea530a96",
+      "07.working_with_register_x.asm": "15c4202267dab14f1fa32ede2e046bd5a20fc6f4ca70d7988423a401ed1adffe",
+      "08.working_with_register_y.asm": "562f3671a1aeec81bb2d050130f9a569c4e0fcefbd1808d6c95acec034bce13f",
+      "09.increment_register.asm": "54e87baecd0ff99c934a8702649b90bebdec76fab33575568078992043751690",
+      "10.decrement_register.asm": "3d68807af71fd529e75521e9eeb8cf8ad75132cc1f713b3adb877803d31ab774",
+      "11.simple_loop_with_x.asm": "0521a64ce7f7ebd763a4d9789d291438eaac1f223e2ab9c73728f10fa2eac6c3",
+      "12.indexed_addressing.asm": "4ff759bc2a085f9f21a3dbf83635535956bc62caa904339256e0018ad28f8686",
+      "13.print_ten_characters.asm": "c32860624c1f6768f889d7bbdd90cfb40d195dc0e5771c9035e08117a4d81ca2",
+      "14.print_alphabet.asm": "a879e7ed8f043b71520516247df67e0d3cdf8f7d2f7bb7e8b23948a506d18691",
+      "15.fill_screen_row.asm": "f26e777dac343c4b5edee259b7165b921464ab61b86c0189bbeda3628433263f",
+      "16.constants.asm": "0c788774abbe9c29e155b00583f36943e5e3ed2a2cb01e14f707af8ecd6728ee",
+      "17.labels.asm": "8e74f9f90fb1bd55a6dc01cbf3e761f7f20006c0d0a2954bcc5e472aa3053194",
+      "18.first_variable.asm": "8c0c42cd3a2662e3a254fdc2fef8f1138201f33abe26aadc1473ac2aed9bc35c",
+      "19.read_write_variable.asm": "26306ad31415cc70fc87c89a752adc328113b3dcd18616156c1b21c718976fd3",
+      "20.counter.asm": "c6be828703f1ceb58f7db549db81075a02a1db3a333f21980027e483a6f00275",
+      "21.compare_with_cmp.asm": "758e0ef9aeeb2302fee60378b1d029a317bdddd0bfc1f9540342293109697804",
+      "22.branch_with_beq.asm": "fd67bfe3c19118fcc160ea3e9590e37dd027401ca3f03f42de58014b8a63c2a1",
+      "23.branch_with_bne.asm": "8bea931d137d75ede6e36447bf6965683cb596465dd455a589ba44e46af2b699",
+      "24.loop_with_cpx.asm": "1f5463ebb3058450c698128dd89f67b856d2f501da060027bd9275cd3d5e0424",
+      "25.first_subroutine.asm": "11a7b74d5e30e3415a7abbcaec91c196de7ca429ae0e1d83e23b5259d4de3ca5",
+      "26.clear_screen_routine.asm": "1052e30d9e94a953fe55abd80d6eaa4e8401ea3ac5f81ea39df875322481d44d",
+      "27.print_char_routine.asm": "762b1223defa978fe160ccf4eaabae58e3cca488c147329dbecfb8a6302a9992",
+      "28.multiple_routines.asm": "14479bfbbcccd4504a6089b7ef839e1b615fcf7100bae9d53e867a850a2a9741",
+      "29.data_with_byte.asm": "fb75b1d15a8fc2d32465bf326d8915a85fdf3e955d9fb650ab231b48baafbe69",
+      "30.first_string.asm": "9019981e962884bbb464aa7c70ce15d511dfa7214b1e79b110239c82c593fefa",
+      "31.null_terminated_string.asm": "3839a37f7b80f117bb1f9f0eeb015e06ccbbe7239cff22f9fe265503954fccdf",
+      "32.print_string_routine.asm": "08500461dd2a1cca27669a5ed5fc4bd45d8d51dc8d946a8643507544b80f85ea",
+      "33.simple_addition.asm": "d3db04e307aafcc106c5a676daaf042365896a03fef6a57ac6fa711da155a846",
+      "34.simple_subtraction.asm": "aa07dd2bd7c03d06bcb379dc371661f3ea3a757c90a094957434d773ffda6335",
+      "35.simple_coordinates.asm": "9fc82a40ef37f25fc7b3336fea922037da55ea86ba5a37a5ecb76350900a93c4",
+      "36.read_keyboard.asm": "a1f7476447bf286577222f94eee9c3406683c5d825d21d837ec79697cd4e6ab1",
+      "37.key_changes_border.asm": "c0bef2ed35aa29292466ca856e13b9c3d86af9f4724c0bec52d8534a91b77a67",
+      "38.moving_character.asm": "a33096aae89a39d82a1f6b6aa2b2980b90eb75693dd348e57c6466bcbd04ea65",
+      "39.wasd_movement.asm": "edc1f1518d6986e17b8221bd5c318d0f62357582791d3cd1d043b18385c5f5da",
+      "40.catch_the_star.asm": "b7ef0223e231b59b8ce83c0318a6ba12e67309f4613d6fec71216e817e5c5639",
+      "41.first_sprite.asm": "28a74dde27f5bb383b26e5c9c77142ea1c481cba6d4644314fcc3334bef8816a",
+      "42.sprite_color.asm": "9d166f724c294e7a4810bddfc8180f0fc92cb647805bdd31a10196b9fd953a56",
+      "43.two_sprites.asm": "784726ec847f97558f163cc03db6f50dd44c6e23f2aa14b570f4b0c8526af7c5",
+      "44.moving_sprite.asm": "ca921013d6192d55d50f91443b82dc967d450ae0e22823fd44edfc6ce1bc3f87",
+      "45.full_width_sprite.asm": "0b89da2d23eeb8b49b245afb13127d1a01386c1c2697c658a5dda80c60e37982",
+      "46.multicolor_sprite.asm": "98c0942b369224ce901019d6ab41a9cec6acc67fa18c6219d853463012d36c11",
+      "47.shared_colors.asm": "5694252dc27bd062f4fd5445526030af3710be1b2d7916172bac5fdce424989e",
+      "48.read_joystick.asm": "17ced1c9feca6dc9743a473f48ca059c264bbd4c264e08a4919f975436f40599",
+      "49.joystick_directions.asm": "017bf6057f7b4f7eb496b2088857caabf6bbda2c8671b35dd90b70cb3244819a",
+      "50.joystick_sprite.asm": "3b5b2488b667f69867a983bc8babcbcd28ee52b4e7ecdf7fe65cc4c1f77eba0b",
+      "51.joystick_fire.asm": "9e8eb074c573cd3257cb4898b66664e1aeec0e1b511076149506ff6bba63e809",
+      "52.paddle.asm": "35212a63500bf9d6e324fc159bf38d884023ee3e5a8689182ea586fcaab90d00",
+      "53.bouncing_ball.asm": "eb5c9f554faf402e9407f957ad77c1562b2732993184e8909a33f98e12ccd62c",
+      "54.paddle_collision.asm": "c5ddf825e22d0f4ffe338c0517b1e0875b7edd5b787d6723af0fc693fe41c3e2",
+      "55.draw_bricks.asm": "daef88f98a1813e46cc7117772b21147b25f7824192a654e55c4bfa708a0e5e0",
+      "56.brick_collision.asm": "7c838d3cc38dc78368cc4fd4110298e261b33095b78f369bae6ad1eb477ead4c",
+      "57.score_and_lives.asm": "53872e76ea9e07c9f216819f8cafd79a63da0153958bf2cb1dadf32bdc5226ca"
+    },
+    "entries": [
+      "01.first_c64_prog.asm",
+      "02.print_single_character.asm",
+      "03.change_character_color.asm",
+      "04.change_background_color.asm",
+      "05.change_border_color.asm",
+      "06.working_with_register_a.asm",
+      "07.working_with_register_x.asm",
+      "08.working_with_register_y.asm",
+      "09.increment_register.asm",
+      "10.decrement_register.asm",
+      "11.simple_loop_with_x.asm",
+      "12.indexed_addressing.asm",
+      "13.print_ten_characters.asm",
+      "14.print_alphabet.asm",
+      "15.fill_screen_row.asm",
+      "16.constants.asm",
+      "17.labels.asm",
+      "18.first_variable.asm",
+      "19.read_write_variable.asm",
+      "20.counter.asm",
+      "21.compare_with_cmp.asm",
+      "22.branch_with_beq.asm",
+      "23.branch_with_bne.asm",
+      "24.loop_with_cpx.asm",
+      "25.first_subroutine.asm",
+      "26.clear_screen_routine.asm",
+      "27.print_char_routine.asm",
+      "28.multiple_routines.asm",
+      "29.data_with_byte.asm",
+      "30.first_string.asm",
+      "31.null_terminated_string.asm",
+      "32.print_string_routine.asm",
+      "33.simple_addition.asm",
+      "34.simple_subtraction.asm",
+      "35.simple_coordinates.asm",
+      "36.read_keyboard.asm",
+      "37.key_changes_border.asm",
+      "38.moving_character.asm",
+      "39.wasd_movement.asm",
+      "40.catch_the_star.asm",
+      "41.first_sprite.asm",
+      "42.sprite_color.asm",
+      "43.two_sprites.asm",
+      "44.moving_sprite.asm",
+      "45.full_width_sprite.asm",
+      "46.multicolor_sprite.asm",
+      "47.shared_colors.asm",
+      "48.read_joystick.asm",
+      "49.joystick_directions.asm",
+      "50.joystick_sprite.asm",
+      "51.joystick_fire.asm",
+      "52.paddle.asm",
+      "53.bouncing_ball.asm",
+      "54.paddle_collision.asm",
+      "55.draw_bricks.asm",
+      "56.brick_collision.asm",
+      "57.score_and_lives.asm"
+    ]
+  },
+  "radi0sus/hexviz": {
+    "revision": "102c7d36f05fb0512a8225546229b41ccc00daeb",
+    "sources": {
+      "hexviz.asm": "18c0e717cada38dee2a79463f2ed94353258a4c8e4831a6a920d214626918dd8",
+      "hexviz128i.asm": "c261d87b9b8e8029f5e478c1550d008b85118243ad88730c9c09ce70c99dff20"
+    },
+    "entries": [
+      "hexviz.asm",
+      "hexviz128i.asm"
+    ]
+  },
+  "rohingosling/3d-cube-commodore": {
+    "revision": "29f9c80238e01beffe7ace01312dd3a9d32c0bad",
+    "sources": {
+      "src/cube-c64.asm": "e6eb343aaab644d7a8e9d31cb79c8b76e02e787c962e170b1ed3da92596858d8",
+      "src/cube-vic20.asm": "a5dc7956a7353f43fbd6e1f9cdf85b5cbe0c0d2938f029740fdc5cffe1b6a8b4"
+    },
+    "entries": [
+      "src/cube-c64.asm",
+      "src/cube-vic20.asm"
+    ],
+    "expected_errors": {
+      "src/cube-c64.asm": {
+        "message": "Unknown symbol 'KERNEL_GETIN'",
+        "line": 1453,
+        "column": 9
+      }
+    }
+  },
+  "wardog1uk/MemView": {
+    "revision": "8f9c24f964aba5fccef74bd348b33ef335682e90",
+    "sources": {
+      "src/const.asm": "3ecd43c208d8441ce366e20f243800657a9c1cfd6f6391f599d3f24d5e40a7c8",
+      "src/convert.asm": "b27c2db5bb62f722ed19e48e77684ab291d04d3d4f71f1b202f286e1c1b1dfed",
+      "src/edit.asm": "3f32586b4dab07eb2ab9f5f60748cd774f1c8490dc181298d8e936d5dfa35d4f",
+      "src/goto.asm": "58e2734d3c36bd2684ea79bdb782b9fd4b1adc57876a3820db8c636a07512b28",
+      "src/help.asm": "4528a5e4e3a5bb18945a2fbff33fdbd25e4e41fceee7e4593c83e34d7a3f3eca",
+      "src/input.asm": "f0f61f19df8e9f81102dcc8fab548f781d1e377eb375ae8a73388de615b84fc6",
+      "src/main.asm": "b832aa8a580cd7e8b94e49a76a0948eb667ae2ab26f40d81ed46520a726a2596",
+      "src/output.asm": "7d011f20028430d2e15efe776f4246fa73f7bd604abaed2d041078fb573f9c28",
+      "src/variables.asm": "348f2566e3638ec8639b0ea8f4e740b2a70258a1517defb456097905f7c2a4a2"
+    },
+    "entries": [
+      "src/main.asm"
+    ]
+  },
+  "cityxen/Commodore64_Programming": {
+    "revision": "83ce68ed1e70cac3813d1a9c0646074ef5e4224f",
+    "sources": {
+      "Part 10 - Simple IRQ Timers/simple_irq_timers.asm": "12ee970b995f3e6e15c301b486773c1cda218c43b59643bbd17ac8690b4a118e",
+      "Part 12 - Long Text Scrollers - Zero Page/long_text_scroller.asm": "1d78c7456a0b92308ffb39fb4e7f402175f5bb26559fa117c5196f5f66cc275f"
+    },
+    "entries": [
+      "Part 10 - Simple IRQ Timers/simple_irq_timers.asm",
+      "Part 12 - Long Text Scrollers - Zero Page/long_text_scroller.asm"
+    ]
+  },
+  "TyrenDe/c64_autoboot": {
+    "revision": "46ffa233feab3cde77539f2993c171fb33b5e634",
+    "sources": {
+      "src/autoboot.asm": "3f03f57cdb79e8c4d41d8026099e423d58fd2319e8c289cc79607bc6a4390a2f",
+      "src/constants.asm": "9d040b900487daf83076c5fb3061601b9f1b72add37b3f06c406a76b0a1ef330"
+    },
+    "entries": [
+      "src/autoboot.asm"
+    ]
+  },
+  "darkodraskovic/assembly-6510": {
+    "revision": "5188ab48c63fadcb56dea1cc178399f538db7e21",
+    "sources": {
+      "07_hires_char/prog.asm": "e26bc3f0e341a89629063f07fa1dadb7cd9f47933218ef329b39a8e367fc44c5",
+      "import/constants.asm": "db61345be61a73ec3d843e2630165f55c43e8df3c58ede95888c8fa9ebe3380d",
+      "import/utils.asm": "c14d170a1b316bf7f0c1397170af9ea3209ac7fcd4f332adf5a4beb522a444d0"
+    },
+    "entries": [
+      "07_hires_char/prog.asm"
+    ]
+  },
+  "sbelet/c64-disk-formatter": {
+    "revision": "c826ed8cc627eb242916f24491ec0bce4d65bfb0",
+    "sources": {
+      "formatter.asm": "4f867da1374757eaf13a87ab4a271ced94ca3bf4604d8a59d0309b7b057dc8d2"
+    },
+    "entries": [
+      "formatter.asm"
+    ]
+  },
+  "rohingosling/code-probe-c64": {
+    "revision": "cafcd73f29165a3481390a6f761ba105bb83e5bf",
+    "sources": {
+      "src/codeprobe.asm": "ebfb9bddeac6b0fb77d5e93044d6948e37b0a35446c62fce3f5fa618032f5185"
+    },
+    "entries": [
+      "src/codeprobe.asm"
+    ]
+  },
+  "zstarczali/c64circles": {
+    "revision": "fc5fcf0fc7d2b92272e251dd5f3845693cb67df9",
+    "sources": {
+      "circles.asm": "9047a3abd6b54b3397d3661ff8f298ce2b31b766650b97b325a146a668fca4e0"
+    },
+    "entries": [
+      "circles.asm"
+    ],
+    "execution": {
+      "circles.asm": {
+        "start": 2061,
+        "stop": "hang",
+        "bitmap": 24576
+      }
+    }
+  },
+  "bjartwolf/Ant": {
+    "revision": "c77a2d3e8253863578d5a5a37e3d97c5b0f46f8b",
+    "sources": {
+      "Main.asm": "db6732bbef958d09ffb090c56108a155e5c8e8ef335cddb02a71519380d5ca9c"
+    },
+    "entries": [
+      "Main.asm"
+    ],
+    "execution": {
+      "Main.asm": {
+        "start": "start",
+        "stop": "loop",
+        "bitmap": 8192
+      }
+    }
+  },
+  "feldim2425/C64Fireplace": {
+    "revision": "8c6ce992f822c18ba50297784dfb655fc88d2546",
+    "sources": {
+      "entry.asm": "607038762c53656be822ed39e2736a1860259b6a6a35eed644f587171f90ce04",
+      "moveutils.asm": "692ab4d1487e22014e5f1ff4bde8ac6b1ddc7869add552282dd6965a5a555fb0",
+      "fire.asm": "9ff3a840c8b7b7e24e7c5c9dbe2b5af8d6d3f1dedac8c86d9b272066089d26d4"
+    },
+    "entries": [
+      "entry.asm"
+    ]
+  },
+  "janijoeli/aoc2025": {
+    "revision": "1a71c4f14d783b9163c081a017f53112024798ab",
+    "sources": {
+      "day02_part1.asm": "faa7751965d8b39cf47d2cc8297fcd2a53bd8ede29cdff3728319cfb8e98599a",
+      "input/day02_input.txt": "7eaa0551a61f2558076e6c8443ecb7c128fd2b21add14841fe10545c49869b88"
+    },
+    "entries": [
+      "day02_part1.asm"
+    ]
+  },
+  "janijoeli/aoc2023": {
+    "revision": "26d48f5e9a1ad9a1e2a7c30f6276158233ecb970",
+    "sources": {
+      "day01_part2.asm": "3c1ab30bab4b4b5d0f24dd61cc8165f6c3113149e364b724d9434176666d35f3",
+      "input/day01_input.txt": "0f994d302fa8be5c1cf0476b45ec451f50291c5988ab4b9dfd7c8830b4bc6d56"
+    },
+    "entries": [
+      "day01_part2.asm"
+    ]
+  },
+  "mathijskr/C64_cellular_automaton": {
+    "revision": "868289c0061e4592646a37b8285fa9aea1cbb4c1",
+    "sources": {
+      "cell.asm": "1edfa42eec220795b04465021418dcb213846a265676b63aceb8d90b00b47b3c",
+      "cell_demo.asm": "cfa87a92fb80673e0c0252ef584fb7607f57cc335987bf747fa9a2dc57fca310"
+    },
+    "entries": [
+      "cell.asm",
+      "cell_demo.asm"
+    ]
+  },
+  "janijoeli/aoc2022": {
+    "revision": "3135c0aa52358e830c000369f27bc6a16390678c",
+    "sources": {
+      "day04.asm": "82fd3e1a358387008f9885c438587455f4346be5c26aeb7903c40cdd81e5b119",
+      "input/day04_input.txt": "fdf2e31cf80ea118bb902e8b52a5bce8201f9874ca49402522c332808cdf518e",
+      "day05.asm": "21b5f31a232b512cc599ac8cd9143dacdbba2e5726affab1a0d0c43a1fdaab47",
+      "input/day05_input.txt": "ce007855cc3bb694c8ec868201401a7c3a01fbe87bfdeacfd47ae33c8de3ce48"
+    },
+    "entries": [
+      "day04.asm",
+      "day05.asm"
+    ]
+  },
+  "NightingaleWorks/supermon64_at_c000": {
+    "revision": "e971c4119b164de096a9fb287171122bab812c33",
+    "sources": {
+      "Supermon64_C000.asm": "2724dbbd112bc70fba1a325bbf871342f38bdd0b38c592254055b67269d8a6b7"
+    },
+    "entries": [
+      "Supermon64_C000.asm"
+    ]
+  },
+  "cbmeeks/PETSCII-Editor": {
+    "revision": "fbae59334621bd149db5285206db33769665a712",
+    "sources": {
+      "src/main.asm": "82fa3e665746a65984db7c8f8aae342fc7944c6965eae6599e814a751b0ba850",
+      "src/const.asm": "5437a0c49bcadb1ed64ed6da20c864ddd7973f4679a7136bedc78dec49d02fbd",
+      "src/cursor.asm": "44af3f90fd412381894722ff1bc356dc2725ab74dbb4f84f152636b349d654b5",
+      "src/canvas.asm": "e4da1cc594b8fa37b95c62a1a6f26587d2770f1c15d021c19fc0dbb152f07e2e",
+      "src/keyboard.asm": "682147d0d887622bf4f29d3eaff5751edd77b3c26f1261934d506a1f39c5e119",
+      "src/tests.asm": "186bd326af54023947f9b2841d8c534bc12da8d385cba7e818f0e4d86bfd26e9",
+      "src/input.asm": "9fa85acd7769604d53fd6ded789c6030b7a296f55b29a1bfe65f680973670380",
+      "src/window.asm": "9212fe8694c26b50973390d9f151868b46235a446fc1f04f13c3074b9abf1b13",
+      "src/dialogs.asm": "43ceb325d5f4163313cf57ac2d94dbbc36338b1dd16f8c2365c9fb199dea0ec7",
+      "src/textinput.asm": "09ad7ec88b661558b8f4b8a55190ec59bc4a8c1600cb0dfa83e2afa41f7fe749",
+      "src/picture.asm": "8b3472650d1375af0ac5ae323dbccd51633847a567e13111b1ed1683350665e4",
+      "src/disk.asm": "d4e85c1172784936ff1175ebc7b25ddde4eef1e5a49feb18f38f5dfcd1908705",
+      "src/savedlg.asm": "9bd2ffb0742616a2631900e44782e16a5d2649a40e6a627a5a403bfd470e4ad2",
+      "src/explorer.asm": "c78736f06156397ca391a1b13d2a0d7e61c0cee86fbe4c510bfe6b2747f60eb8"
+    },
+    "entries": [
+      "src/main.asm"
+    ]
+  },
+  "barrettotte/c64-tea": {
+    "revision": "029ffbe1b87bf917b425559a70d0c4d02f9240a6",
+    "sources": {
+      "tea.asm": "2801b0385dd09bf675e7abd4c8724f9c386786e4d2db6378cd7006b644e49d2a"
+    },
+    "entries": [
+      "tea.asm"
+    ]
+  },
+  "maciejmalecki/chamberconf2019": {
+    "revision": "96e71508948f6468a49a70c92264a6388029a9d8",
+    "sources": {
+      "techtech-tpl.asm": "dd3238d973b14121b4ee9da0e836995e41df8fc62a228cf8d061c87f01e63141",
+      "techtech.asm": "210e7ca34fe468de19245b7c9d59a107782ae7d97d0b4d783a2cc5f88f0e0a8f"
+    },
+    "entries": [
+      "techtech-tpl.asm",
+      "techtech.asm"
+    ]
+  },
+  "lincolngill/c64_assembler_egs": {
+    "revision": "10a3f6127c556a70230cff5bb3c01c4c039774bd",
+    "sources": {
+      "FlexibleLineDistance/fld.asm": "f5d2deb6ef3d4c9e57d1e81e56fdce2c51095239b66473437ee9e49ef724328e",
+      "basic_extender/bash1.asm": "a9d2634591ae25c575edb32a8aef52c202e12e35e50369e56a4be8a1a64fb3b6",
+      "demo_tutorial/simple_sprite.asm": "4d9d2843db9bf5c280ae99b5ba3065ff445dc355eea4e3e97d4381101b294061"
+    },
+    "entries": [
+      "FlexibleLineDistance/fld.asm",
+      "basic_extender/bash1.asm",
+      "demo_tutorial/simple_sprite.asm"
+    ]
+  },
+  "joakimkarlsson/c64": {
+    "revision": "4bd57548038a83f41dfe6870b0b1b496c4f7b5cb",
+    "sources": {
+      "src/interrupts/interrupt.asm": "b47434b1cf7bafbcf3c689b1cb0170134b951adebdf24f0e46cdad608f373ebc"
+    },
+    "entries": [
+      "src/interrupts/interrupt.asm"
+    ]
+  },
+  "KaiWalter/C64-assembly": {
+    "revision": "ab7dc79a2479a74527b948a77f73436957b81f40",
+    "sources": {
+      "screen_colors.asm": "c08b972d6b17b848e6aa2ebfd01db968c9d7398db84066db072f019fe9cf6b02"
+    },
+    "entries": [
+      "screen_colors.asm"
+    ],
+    "execution": {
+      "screen_colors.asm": {
+        "start": 4096,
+        "stop": "CrazyBorderLoop",
+        "hits": 40
+      }
+    }
+  },
+  "Aiglobelam/kickass": {
+    "revision": "6d2e5984bd8ac71f976d1714ed92ed97f4a35e01",
+    "sources": {
+      "main.asm": "1646512a16c681fbc1ca9395e21d720628792af1a9267c52f895952971c41de4",
+      "main3.asm": "d17449e0f4599928c30750b3b979a713a4693700173d9a7aaf1fd27d22692943"
+    },
+    "entries": [
+      "main.asm",
+      "main3.asm"
+    ]
+  },
+  "wiebow/d71-81writer.c64": {
+    "revision": "410802ff71bf8e0510f83157b7ee7c1ae1f1059f",
+    "sources": {
+      "main64.asm": "f2d58a70817cb8608831c8f74528e1833500580c323a6a0e1502eb098ab930ca",
+      "kernal.asm": "5d5e826c3900dfe8dd8075a763fd1e6a05144576021c604ba31a70f604059ec3",
+      "diskwrite64.asm": "0a63a86e9a9667be3c0b802dc49a4f9f2ae17720861c586e86613032b8172371",
+      "print.asm": "fc625f4ae824a7c865ee3b9afc84fa15d7a1ab715b9ebb3e3ea12c76b202a6fd",
+      "keyinput.asm": "3898eb69e298e9a1271427c99212ac4f29d46b18dec8a22721f99a37022a8136",
+      "ultio.asm": "9ce67c0d8a273faad6273ea83353c12d9ffc57f21dc01699f7f54f573b0fd52e",
+      "reu.asm": "9253ff76897fd13f636fa1ddb7adfebb3a48d9073d8fc5a725d6713dc2267a34"
+    },
+    "entries": [
+      "main64.asm"
+    ]
+  },
+  "OldSkoolCoder/TwitchStreams": {
+    "revision": "195f4dd72c7ab2d1fac8b4d8f5df226c0ea8800a",
+    "sources": {
+      "12. The Basics Of Keyboard/KeyboardTest.asm": "807ae5d6fdf77767876d462b6b4ed70d65199105f96e6f5ff2d902cc05762c12",
+      "15. Simulating Acceleration and Momentum/6502/AccAndMomentum.asm": "3e4417a88f697a2309955641d3ed512c9c1b2661e63a733f0092a32add7b21b3",
+      "16. Understanding State Machine/StateMachine.asm": "3203363bbcd94cc8a41e35c822806631cf471e9aec15858875d6e04745930a1e",
+      "17. Working With Files/ReadingSEQFile.asm": "d9fe25848bd62ef0a80da6dc8eb4afbd5550f9d3fb1d2787d8e08e9fef04d23f",
+      "17. Working With Files/WritingSEQFile.asm": "4a5690570ed97aa9e02686f11012346a88e7134f773ce7fe541fe85621e0cf75"
+    },
+    "entries": [
+      "12. The Basics Of Keyboard/KeyboardTest.asm",
+      "15. Simulating Acceleration and Momentum/6502/AccAndMomentum.asm",
+      "16. Understanding State Machine/StateMachine.asm",
+      "17. Working With Files/ReadingSEQFile.asm",
+      "17. Working With Files/WritingSEQFile.asm"
+    ]
+  },
+  "basboot/c64kickass": {
+    "revision": "76410c5bd21f10fb32e8b0687ddbe0b6e28cb9ac",
+    "sources": {
+      "lines.asm": "99874c04edbfb90898e6b7c8ccddeaae32d36535ab7fbfa0b82b9c0a62ae89b5"
+    },
+    "entries": [
+      "lines.asm"
+    ]
+  },
+  "lunarjetman/C64-Programs": {
+    "revision": "bb28c66618a9f998c2981aac2fbdae6027837ddd",
+    "sources": {
+      "rasters.asm": "6baef24c9f038d879096f4ebc8afa400e390377451ac186780df6fb253e7407b"
+    },
+    "entries": [
+      "rasters.asm"
+    ],
+    "execution": {
+      "rasters.asm": {
+        "start": "main",
+        "stop": "loop",
+        "bitmap": null
+      }
+    }
+  },
+  "nealvis/c64_samples_kick": {
+    "revision": "de0561c953123584e7a2790d65fd5095d4ee82d8",
+    "sources": {
+      "macros/macros.asm": "caeb4ced61196e4deb3b10f86268ae73973ff36e016798e75dc054f7fb3c6daa",
+      "parameters/parameters.asm": "5a8a5e049ed9bac38f1ead62ce428544cc169672c976d283505699b819b0452e",
+      "sprites_display/spritesdisplay.asm": "b849661df31d2f5961d51de4b9f5eb5e578751ce52dc2be74473b7ce759ba844"
+    },
+    "entries": [
+      "macros/macros.asm",
+      "parameters/parameters.asm",
+      "sprites_display/spritesdisplay.asm"
+    ]
+  },
+  "trevor-makes/c64_reset_hook": {
+    "revision": "8adcc4a54a6bdab0aa9b4d5e789fba9f2318d292",
+    "sources": {
+      "popups.asm": "a21972a3c5049901e396083263320ed06859345cab96661f8affcff406f9505e",
+      "tinyrand.asm": "883496e4475e55ce6bfdd34d0a600ecb85d059acb97a79f844000246ac566c82"
+    },
+    "entries": [
+      "popups.asm"
+    ]
+  },
+  "ctcarton/c64": {
+    "revision": "8d554d0a30e0652cd2cf7090511d660318bb44d7",
+    "sources": {
+      "src/main.asm": "79716021f4a1080b9dffd5de16152d4e3d674735814eac3467958f217e77b131"
+    },
+    "entries": [
+      "src/main.asm"
+    ],
+    "execution": {
+      "src/main.asm": {
+        "start": "start",
+        "stop": "done",
+        "hits": 1
+      }
+    }
+  },
+  "MichaelTheLi/three-body-problem-c64": {
+    "revision": "380fbbec328de8e3294693b47a758ea08ecaae46",
+    "sources": {
+      "learn/07sineTable02/sineTable02.asm": "3e7b95670c3491142dded5c9124a602841075c1ec202bc71afa65539f9e82236",
+      "learn/07sineTable02/sine.asm": "4b0dc90626807a4aee90711a507059eaae3cb6a0fabab679dfe9574e311beab5",
+      "learn/07sineTable02/fp_arith.asm": "b6b660dc620b1064616339028e7c6817e26c6d615a97d04a7c106ffd319a9021",
+      "learn/07sineTable02/int_arith.asm": "3adcd42336bc94584d74a495383681ce454a4f619238296db733d7ceafbe058d"
+    },
+    "entries": [
+      "learn/07sineTable02/sineTable02.asm"
+    ]
+  },
+  "tromsky/C64": {
+    "revision": "3136a960b0528e69443d258e9d12bfa3775d768e",
+    "sources": {
+      "hello_world.asm": "7d7dc4c9472f0f9bf87b1f9301087e6be23a006090c0891019aa2ac8c333672d"
+    },
+    "entries": [
+      "hello_world.asm"
+    ],
+    "execution": {
+      "hello_world.asm": {
+        "start": 49152,
+        "stop": "done",
+        "hits": 1
+      }
+    }
+  },
+  "nomiddlename/noodling": {
+    "revision": "7627f4a624b49df01863be596910ad737ba20df4",
+    "sources": {
+      "src/main.asm": "c7f99785aaf9efc0ed8dcaa305b987915655db80078856e4a209e0ac937e64e3"
+    },
+    "entries": [
+      "src/main.asm"
+    ]
+  },
+  "Niederrheiner-KKB74/Mega65-explorer": {
+    "revision": "1a3ec9ee99e8128a1855da658acfdc8a2ecc7b17",
+    "sources": {
+      "src/main.asm": "66ea981e1a7ae285b9eb02672fdc2fb8098b89706fb5680203dc9ebdcf6e9ed5",
+      "src/gui/screen.asm": "246a8ca371f3dbfce63384123218df8b913876229be8899189e64ba54e851827",
+      "src/core/vfs.asm": "a105f17d49f6d3a0b3d291c8e4cf156093b413cd303fb58dd5f0c778cb37b886",
+      "src/core/navigation.asm": "186d58f7f6eb3112252b75a7ecb3b07cb3c27928f3efef0280d4e2fb562e8d9b",
+      "src/gui/panels.asm": "08aaf69f593fb9295db5d3648e9e17b76e66c8ee9b8250a4f35338875ee93a77",
+      "src/gui/filelist.asm": "002a8546d96da38654bbb083e5fc72694c36823b04dab2f5f167a3224a103175",
+      "src/gui/input.asm": "442512c622dffd46bcff03d48dc3eb5e2913776d9faf6d05daf9679e978c3cb6",
+      "src/drivers/fat32.asm": "a28ffaaa13bd87dd14cd1bc68729b47aaf2a67e73ad727f2e1eb53094ecc8d40",
+      "src/drivers/dos.asm": "fc347fa81ce694225a722944c0881570a452dc2448b1cd0c69011badc149c7f2",
+      "src/drivers/iec.asm": "dce89bf7f0a7b48277aa8c1a1b11aec9bb5cc9747ff6dae97d11ff44ffe3d287",
+      "src/data/mockfiles.asm": "2657d44022ff0d7d37fd4ffbea2818ff8daa60f2957f95bbd0260b4caa003f1e"
+    },
+    "entries": [
+      "src/main.asm"
+    ]
+  },
+  "SingleCopy/C64-CartridgeExamples": {
+    "revision": "ed3c0fbd5fac010b8523b2937267817bd06399f9",
+    "sources": {
+      "Code/1/CartridgetExample1.asm": "9e928677ba8de0a23f92acc467f3abf7a97054f2273b248b0a274093b3882bef"
+    },
+    "entries": [
+      "Code/1/CartridgetExample1.asm"
+    ]
+  },
+  "OldSkoolCoder/VSCode.X16.Learning": {
+    "revision": "925c2e0c7b8513d546874540ac6847f54938b6d0",
+    "sources": {
+      "Example01.asm": "7fee2dabecc054cc324b4097cca53c1b5514b6afaf40e27b72c70cf2e44c3bd8"
+    },
+    "entries": [
+      "Example01.asm"
+    ]
+  },
+  "pottendo/c64-userport-driver": {
+    "revision": "b9159650496f275a11635c91b37d0032f16c165e",
+    "sources": {
+      "VC3-2023-WiC64-pottendo.asm": "15a6200822246b136553c7e151affa73a883843b984b9a7d421140fa400bdb19"
+    },
+    "entries": [
+      "VC3-2023-WiC64-pottendo.asm"
+    ]
+  },
+  "Fratm/6502": {
+    "revision": "4e250787992cc42194dc866d68fb5eddad2c238c",
+    "sources": {
+      "10printAssy/10printassy.asm": "da55b15c99961424e38acb6ccba2f1aabfb0ffcef1382f38e8aeb9f3964a0f2f",
+      "demo/demo.asm": "97b89201adaa2b3b30a75519ed28567090e061023bc8324c84c7626933a413bd",
+      "rasterInterrupt/rasterInterrupt.asm": "3af5e5181ce1a00390e34d516294e7413fddd40cc5693f188f627783138008d4",
+      "simpleScroller/simpleScroller.asm": "1ce136fbbb23d22104963c2909da679de589adef6fcc0c1b67aeb3e8f897ce47"
+    },
+    "entries": [
+      "10printAssy/10printassy.asm",
+      "demo/demo.asm",
+      "rasterInterrupt/rasterInterrupt.asm",
+      "simpleScroller/simpleScroller.asm"
+    ],
+    "execution": {
+      "10printAssy/10printassy.asm": {
+        "start": "mainProg",
+        "stop": 65490,
+        "hits": 12
+      },
+      "demo/demo.asm": {
+        "start": "start",
+        "stop": "doTop",
+        "hits": 5
+      },
+      "rasterInterrupt/rasterInterrupt.asm": {
+        "start": 49152,
+        "stop": "int",
+        "hits": 5
+      },
+      "simpleScroller/simpleScroller.asm": {
+        "start": "main",
+        "stop": "scrollleft",
+        "hits": 3
+      }
+    }
+  },
+  "stefanocaronia/hello-c64": {
+    "revision": "d5dc04dad64e8e443b85c272eff62166beb804e2",
+    "sources": {
+      "12b_rasterIRQ_kernal.asm": "fb43eb30c119d17bb03ee8c89751ab0a90d368af9d7379f737192e3d7fcbf8f1"
+    },
+    "entries": [
+      "12b_rasterIRQ_kernal.asm"
+    ],
+    "execution": {
+      "12b_rasterIRQ_kernal.asm": {
+        "start": "start",
+        "stop": "IrqHandler",
+        "hits": 5
+      }
+    }
+  },
+  "todddube/C64-Projects": {
+    "revision": "ec32e35ccc7e699893555c70e1d93663d19aca77",
+    "sources": {
+      "c64_lessons/lesson06/main.asm": "2d530eaf55b984a44fec180d6374caf52c63183fa9b46a6851dc0e3d7b087c74"
+    },
+    "entries": [
+      "c64_lessons/lesson06/main.asm"
+    ],
+    "execution": {
+      "c64_lessons/lesson06/main.asm": {
+        "start": "main",
+        "stop": "fillColors",
+        "hits": 2
+      }
+    }
+  },
+  "martin-damien/c64-assembly-learning": {
+    "revision": "6037ed10fb1a0a2d8a9ccc8fc00970e70d92c251",
+    "sources": {
+      "src/main.asm": "6222137137acf5fb36d9904db4cad0e5f4f1be705ba8dd88ec5a9a0ba6aa6cc3"
+    },
+    "entries": [
+      "src/main.asm"
+    ],
+    "execution": {
+      "src/main.asm": {
+        "start": "main",
+        "stop": "hello",
+        "hits": 12
+      }
+    }
+  },
+  "pacav69/x16dev": {
+    "revision": "3fc7beabc07f06963151acb94f2c97bc583b1e73",
+    "sources": {
+      "x16-demo-master/assembly/kick-assembler/typing.asm": "1921e4d1d38e202176c3e97ea4ea96816e27beb87eb2cd39e66cba4387f07d1a"
+    },
+    "entries": [
+      "x16-demo-master/assembly/kick-assembler/typing.asm"
+    ]
+  },
+  "npup/c64asstest": {
+    "revision": "fb5a74b2e6c405ba8ad302923d7a58706a71bd78",
+    "sources": {
+      "src/main.asm": "b54e96d1a4390fcd561cbc7d54830f7b23305d8641d17cec435686525e16db7c",
+      "src/macros.asm": "2cd9264c8822bd9cc9e67a002dc639865a9ec5346f2d8ad994ddb5423ca3864f",
+      "src/textscroll.asm": "8be3100c445c6312e13973cc40d3911a1ab45f2ac5998316ecf1ee6e531d3122",
+      "src/memorymap.asm": "d45a23b574acc134569002e7d7f24b464f9c505c56c8e6966c81c9fbec0c0027",
+      "src/spritescroll.asm": "3beafc5469dbb32dd5852195894325817fb242177c1657231bd387c0a4bedd53"
+    },
+    "entries": [
+      "src/main.asm"
+    ]
+  },
+  "moonorongo/64-starter": {
+    "revision": "d4833101bc13f924aaf9def6d7761af30f2231a7",
+    "sources": {
+      "main.asm": "169aa57d2c4116ea159a6d384f710eac5a9d353dfc8e7893d5f12d1d8e39a046",
+      "inc/constants.asm": "83bde2f3d780d95a891704597addd0cf65b4f9617007faf249ce78445e26cb2c",
+      "inc/pointers.asm": "7259e6808b7b5160619863d1508321ce6642d0a673fe913e1675617768c7f6c7",
+      "inc/configuration.asm": "578d6bf471524600fde5db328d1ed6da366a5bdfe3cae9a0dceba71874b79495",
+      "inc/macros/config.asm": "b8b2673c093bd185c65ef01776c84aa5f9c2531597a955e5167d726b83dafea7",
+      "inc/macros/vic.asm": "f93a6972dafe6f65046595b1605778dc48513bae9823959095b0a436dc7a4a4d",
+      "inc/macros/interrupts.asm": "285de614fdc8311df64cfd5f5856b58aef87b07ab8eafc1b40681c77ed4ac4e1"
+    },
+    "entries": [
+      "main.asm"
+    ],
+    "execution": {
+      "main.asm": {
+        "start": "main",
+        "stop": "intcode",
+        "hits": 5
+      }
+    }
+  },
+  "DarkLord79at/vscode-kickassembler-c64-template": {
+    "revision": "ee5c1861abf2c41fb81f441cfd5efdfda3753262",
+    "sources": {
+      "src/hello.asm": "431362d4395d240828391866c2343455c59f7a6c1b60b2b40f4b692f16bea17e"
+    },
+    "entries": [
+      "src/hello.asm"
+    ],
+    "execution": {
+      "src/hello.asm": {
+        "start": "main",
+        "stop": 65490,
+        "hits": 12
+      }
+    }
+  },
+  "wiebow/examples.c128": {
+    "revision": "36ef89da8e076e3728efd92443d2c2112cd19b94",
+    "sources": {
+      "vdc_scroll.asm": "52b2c2611269dca3fd274f11bcbce397c7e580fcaf94053f713bc8c63aaf339d",
+      "c128system.asm": "6be47465eefa5fe7ce17feb2cdb700d51714aa6430c1c449bf8c434e073f2b01",
+      "c128macros.asm": "982bb010ec61088a3bd6a60883e170f892f1e9f9d26c2e842b6827fc1a02003c"
+    },
+    "entries": [
+      "vdc_scroll.asm"
+    ]
+  },
+  "R0binBl00d/CommandingTheCommanderX16": {
+    "revision": "9b226c7708f682ccd6db549be8ec3686897abeb7",
+    "sources": {
+      "01a-Core-Registers.asm": "092746d5be830e41f95b0ab72bdc8228d03285804542246b19358ed80cc79dda"
+    },
+    "entries": [
+      "01a-Core-Registers.asm"
+    ]
+  },
+  "uddstrom/C64": {
+    "revision": "ee603b5a469771455500ed736a730ed8fce30969",
+    "sources": {
+      "rasterbar/main.asm": "ffc1668a41ae0c82eda1a7d4b0e9e30ddbfb97aabbad1ed64636d32a8206ec28"
+    },
+    "entries": [
+      "rasterbar/main.asm"
+    ],
+    "execution": {
+      "rasterbar/main.asm": {
+        "start": "main",
+        "stop": "irq",
+        "hits": 5
+      }
+    }
+  },
+  "celso/c64": {
+    "revision": "04650c314c798a8a70b8bcbdba55b3cfbe20b650",
+    "sources": {
+      "sprites.asm": "e6aeb814c1e104edea314f02c5a423ac458b7baab116cbad14a435f7c491fd1d"
+    },
+    "entries": [
+      "sprites.asm"
+    ]
+  }
+}
