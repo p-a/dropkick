@@ -41,6 +41,10 @@ impl ResourceBudget {
         self.allocated = self.allocated.saturating_add(bytes);
     }
 
+    pub(super) fn release_pass(&mut self, bytes: usize) {
+        self.allocated -= bytes;
+    }
+
     pub(super) fn charge_cache(&mut self, bytes: usize) {
         self.cached_bytes = self.cached_bytes.saturating_add(bytes);
     }

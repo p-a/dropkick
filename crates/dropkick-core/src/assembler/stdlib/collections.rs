@@ -160,6 +160,13 @@ impl ExecCtx<'_> {
             .step_by(2)
             .map(|key| self.checked_text(key, span));
         match method {
+            MapMethod::Put if args.len() == 2 => {
+                let Some(Some(key)) = keys.next() else {
+                    return Value::Unresolved;
+                };
+                map.put(key, args.into_iter().last().unwrap());
+                self.check_memory();
+            }
             MapMethod::Put => {
                 // Validate all keys before modifying the map, including in .asserterror.
                 let Some(keys) = keys.collect::<Option<Vec<_>>>() else {

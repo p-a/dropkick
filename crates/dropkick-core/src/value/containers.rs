@@ -167,9 +167,9 @@ impl HashData {
         Rc::new(Self::default())
     }
 
-    /// Add or replace an entry. The key is stored twice.
+    /// Add or replace an entry. Count the key once, plus space for its value and table metadata.
     pub fn put(&self, key: String, value: Value) {
-        let bytes = 2 * (key.len() + SLOT_BYTES);
+        let bytes = key.len() + 2 * SLOT_BYTES;
         let old = self.items.borrow_mut().insert(key, value);
         if old.is_none() {
             self.footprint.grow(bytes);
@@ -180,7 +180,7 @@ impl HashData {
     pub fn remove(&self, key: &str) -> Option<Value> {
         let old = self.items.borrow_mut().remove(key);
         if old.is_some() {
-            self.footprint.shrink(2 * (key.len() + SLOT_BYTES));
+            self.footprint.shrink(key.len() + 2 * SLOT_BYTES);
         }
         old
     }

@@ -355,3 +355,127 @@ fn comparison_budget_exhaustion_cannot_silently_settle() {
     assert_eq!(error.code, dropkick_core::DiagnosticCode::ResourceLimit);
     assert!(error.message.contains("deep"), "{error}");
 }
+
+#[test]
+fn loop_locals_do_not_exhaust_the_label_scope_limit() {
+    // Together the two loops exceed MAX_SCOPES, with only a few scopes live at once.
+    let result = code(
+        r#"
+        * = $1000
+        .var total = 0
+        .for (var i = 0; i < 250000; i++) {
+            .var temp = i
+            .const local = temp + 1
+            .if (true) { .eval total = total + local }
+        }
+        .var j = 0
+        .while (j < 250000) {
+            .const local = j + 1
+            .if (true) { .eval total = total - local }
+            .eval j++
+        }
+        .byte <total, >total, <j
+    "#,
+    );
+    assert_eq!(result, [0, 0, 0x90]);
+}
+
+#[test]
+fn numeric_loop_slots_are_reset_and_shadow_outer_bindings() {
+    assert_eq!(
+        code(
+            r#"
+        *=$1000
+        .var total = 0
+        .var temp = 99
+        .for (var i=0; i<100; i++) {
+            .var temp = i+1
+            .const local = temp*2
+            .eval temp++
+            .eval total += local + temp
+        }
+        .var j=0
+        .while (j<100) {
+            .const local = (j+1)*6/2
+            .eval total -= local
+            .eval j++
+        }
+        .byte total, temp, j
+    "#
+        ),
+        [100, 99, 100]
+    );
+}
+
+#[test]
+fn loop_locals_preserve_forward_references_and_captures() {
+    assert_eq!(
+        code(
+            r#"
+        *=$1000
+        .for (var i=0; i<3; i++) {
+            .if (true) { .byte later }
+            .const later = i + 7
+        }
+    "#
+        ),
+        [7, 8, 9]
+    );
+    assert_eq!(
+        code(
+            r#"
+            * = $1000
+            .for (var i=0; i<3; i++) {
+                .if (true) { .byte later }
+                .const later = i + 7
+                .word target
+                target:
+            }
+        "#
+        ),
+        [7, 3, 0x10, 8, 6, 0x10, 9, 9, 0x10]
+    );
+    assert_eq!(
+        code(
+            r#"
+            .for (var i=0; i<2; i++) {
+                .var local = i+1
+                .const saved = local+10
+                .if (i==1) { .function @captured() { .return saved+local } }
+            }
+            .byte captured()
+        "#
+        ),
+        [14]
+    );
+    fails(
+        ".for(var i=0;i<2;i++){ .const local=i\n.eval local++ }",
+        "Cannot assign",
+    );
+}
+
+#[test]
+fn kick525_hashtable_collision_order_survives_replacement_removal_and_growth() {
+    // "Aa" and "BB" have identical Java hashes. Expected bytes from KickAssembler 5.25.
+    let bytes = code(
+        r#"
+        *=$1000
+        .var h = Hashtable()
+        .eval h.put("Aa", 1, "BB", 2, "k", 3)
+        .eval h.put("Aa", 4)
+        .for (var i=0; i<3; i++) .byte h.get(h.keys().get(i))
+        .eval h.remove("Aa")
+        .eval h.put("Aa", 5)
+        .for (var i=0; i<20; i++) .eval h.put("k"+i, i+10)
+        .var keys=h.keys()
+        .for (var i=0; i<keys.size(); i++) .byte h.get(keys.get(i))
+    "#,
+    );
+    assert_eq!(
+        bytes,
+        [
+            4, 2, 3, 2, 5, 10, 11, 12, 13, 14, 15, 21, 3, 16, 20, 17, 23, 18, 22, 19, 25, 24, 27,
+            26, 29, 28
+        ]
+    );
+}

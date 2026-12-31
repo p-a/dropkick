@@ -69,6 +69,9 @@ pub(super) struct PassState {
     pub(super) data_pc: Option<i64>,
     /// Deterministic counter for anonymous scopes within a pass
     pub(super) anon_scope_seq: usize,
+    /// Allocation watermark at the last unqualified lookup, including misses.
+    /// One entry per spelling, independent of the number of loop iterations.
+    pub(super) last_lookup: HashMap<String, u64>,
     pub(super) multilabels: Vec<MultiLabelEntry>,
     pub(super) return_value: Option<Value>,
     pub(super) aborted: bool,

@@ -43,6 +43,7 @@ mod disk;
 mod emission;
 mod evaluator;
 mod instructions;
+mod loop_body;
 mod modifiers;
 mod names;
 mod parameters;
@@ -323,6 +324,8 @@ struct Scope {
     is_transient: bool,
     /// A definition elsewhere (`@name`) refers to this scope, so it must be kept.
     is_pinned: bool,
+    /// New anonymous scope with no references to its constants before declaration.
+    local_constants: bool,
     symbols: HashMap<String, Symbol>,
     /// Named child scopes (for `scopeName.label` lookups and namespaces).
     children: HashMap<String, ScopeId>,
@@ -342,6 +345,7 @@ impl Scope {
             is_transparent: false,
             is_transient,
             is_pinned: false,
+            local_constants: false,
             symbols: HashMap::new(),
             children: HashMap::new(),
             vars: HashMap::new(),

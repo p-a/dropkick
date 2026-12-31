@@ -8,6 +8,10 @@ pub(super) enum SymbolKind {
     Assigned,
 }
 
+fn symbol_bytes(name: &str) -> usize {
+    name.len() + std::mem::size_of::<Symbol>()
+}
+
 /// Only the scope allocator can change the set of valid indices.
 pub(super) struct Scopes {
     entries: Vec<Scope>,
@@ -80,8 +84,8 @@ impl<'a> ExecCtx<'a> {
         self.names.current_scope = saved;
     }
 
-    /// Run inside an anonymous scope. It is kept for the next pass only when something was
-    /// defined in it, so a long loop does not leave a million empty scopes behind.
+    /// Only keep anonymous scopes needed for later lookups or passes. A loop
+    /// can have more iterations than the maximum number of live scopes.
     pub(super) fn in_anon_scope(
         &mut self,
         parent: ScopeId,
@@ -102,6 +106,7 @@ impl<'a> ExecCtx<'a> {
         let id = existing.unwrap_or_else(|| self.push_scope(parent));
         self.names.scopes[id].last_pass = self.pass.number;
         self.names.scopes[id].is_transparent = transparent;
+        self.names.scopes[id].local_constants = existing.is_none() && key.is_some();
         let named_depth = self.names.scopes[parent].named_depth;
         self.names.scopes[id].named_depth = named_depth;
         let first_label = self.pass.multilabels.len();
@@ -110,15 +115,19 @@ impl<'a> ExecCtx<'a> {
         let scope = &self.names.scopes[id];
         let in_use = scope.is_pinned
             || (!scope.is_transient
-                && !(scope.symbols.is_empty()
-                    && scope.children.is_empty()
-                    && scope.defs.is_none()))
+                && ((!scope.symbols.is_empty() && !scope.local_constants)
+                    || !scope.children.is_empty()
+                    || scope.defs.is_some()))
             || self
                 .pass
                 .multilabels
                 .get(first_label..)
                 .is_some_and(|new| new.iter().any(|l| l.scope == id));
         if !in_use && existing.is_none() && id.0 + 1 == self.names.scopes.entries.len() {
+            if scope.local_constants && !scope.symbols.is_empty() {
+                let bytes = scope.symbols.keys().map(|name| symbol_bytes(name)).sum();
+                self.budget.release_pass(bytes);
+            }
             self.names.scopes.entries.pop();
             return;
         }
@@ -214,10 +223,25 @@ impl<'a> ExecCtx<'a> {
             return;
         }
         if !self.names.scopes[scope_id].is_transient {
-            self.charge(name.len() + std::mem::size_of::<Symbol>());
+            self.charge(symbol_bytes(name));
         }
         let is_const = kind == SymbolKind::Constant;
-        if self.pass.phase == Phase::Emit
+        // A lookup after entry but before this declaration may need the
+        // previous pass's value, even if it found a name in an outer scope.
+        // Keep the entire scope in that case, just as we do for labels.
+        let scope = &mut self.names.scopes[scope_id];
+        if !is_const
+            || self
+                .pass
+                .last_lookup
+                .get(name)
+                .is_some_and(|&next| next > scope.serial)
+        {
+            scope.local_constants = false;
+        }
+        let local = scope.local_constants;
+        if !local
+            && self.pass.phase == Phase::Emit
             && !self.pass.expects_error
             && !self.names.scopes[scope_id].is_transient
         {
@@ -257,7 +281,7 @@ impl<'a> ExecCtx<'a> {
                 .shadowed_symbols
                 .push((name.to_string(), built_in.value.clone()));
         }
-        if self.names.scopes[scope_id].is_transient {
+        if local || self.names.scopes[scope_id].is_transient {
             return;
         }
         self.pass.convergence.defined_count += 1;
@@ -474,7 +498,20 @@ impl<'a> ExecCtx<'a> {
             .then_some(id)
     }
 
+    fn note_lookup(&mut self, name: &str, root_only: bool) {
+        if root_only || self.pass.anon_scope_seq == 0 {
+            return;
+        }
+        let next = self.names.next_serial;
+        if let Some(last) = self.pass.last_lookup.get_mut(name) {
+            *last = next;
+        } else {
+            self.pass.last_lookup.insert(name.to_owned(), next);
+        }
+    }
+
     pub(super) fn lookup_value(&mut self, name: &str, root_only: bool) -> Option<Value> {
+        self.note_lookup(name, root_only);
         let owner = self.scope_chain(root_only).find(|&id| {
             let scope = &self.names.scopes[id];
             scope.vars.contains_key(name)
@@ -494,6 +531,7 @@ impl<'a> ExecCtx<'a> {
         root: bool,
         span: &SourceSpan,
     ) -> Option<ScopeId> {
+        self.note_lookup(name, root);
         let owner = self.scope_chain(root).find(|&id| {
             let scope = &self.names.scopes[id];
             scope.vars.contains_key(name)

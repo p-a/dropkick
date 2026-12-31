@@ -506,6 +506,7 @@ impl<'a> ExecCtx<'a> {
         let loop_scope = self.names.current_scope;
         let outer_iteration = self.lines.iteration;
         let mut iterations = 0usize;
+        let mut plan = None;
         while !self.stop_running() {
             self.lines.next_iteration();
             match cond.map_or(Some(true), |c| self.condition(c, true)) {
@@ -525,7 +526,19 @@ impl<'a> ExecCtx<'a> {
                 break;
             }
             self.tick();
-            self.in_anon_scope(loop_scope, true, |ctx| ctx.exec_stmts(body));
+            if self.stop_running() {
+                break;
+            }
+            // Avoid preparing a numeric plan for short loops.
+            if iterations == 16 {
+                plan = loop_body::LoopBody::prepare(self, body);
+            }
+            if plan.as_mut().is_some_and(|p| p.run(self)) {
+                // Keep subsequent anonymous labels at the same pass-relative index.
+                self.pass.anon_scope_seq += 1;
+            } else {
+                self.in_anon_scope(loop_scope, true, |ctx| ctx.exec_stmts(body));
+            }
             if self.stop_running() {
                 break;
             }

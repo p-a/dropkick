@@ -153,7 +153,8 @@ impl Value {
                     || match (a.try_borrow(), b.try_borrow()) {
                         (Ok(ga), Ok(gb)) => {
                             ga.len() == gb.len()
-                                && ga.entries().all(|(k, v)| {
+                                && // Keep traversal deterministic when a comparison reaches its budget.
+                                ga.iter_ordered().into_iter().all(|(k, v)| {
                                     gb.get(k).is_some_and(|ov| v.compare(ov, depth + 1, cmp))
                                 })
                         }

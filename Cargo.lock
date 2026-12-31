@@ -150,7 +150,7 @@ checksum = "75b325c5dbd37f80359721ad39aca5a29fb04c89279657cffdda8736d0c0b9d2"
 
 [[package]]
 name = "dropkick-analysis"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "dropkick-core",
  "dropkick-execution",
@@ -161,7 +161,7 @@ dependencies = [
 
 [[package]]
 name = "dropkick-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "dropkick-analysis",
  "dropkick-core",
@@ -173,7 +173,7 @@ dependencies = [
 
 [[package]]
 name = "dropkick-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "image",
  "libm",
@@ -182,7 +182,7 @@ dependencies = [
 
 [[package]]
 name = "dropkick-execution"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "dropkick-core",
  "serde",
@@ -191,7 +191,7 @@ dependencies = [
 
 [[package]]
 name = "dropkick-lsp"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "dropkick-analysis",
  "lsp-server",
@@ -201,7 +201,7 @@ dependencies = [
 
 [[package]]
 name = "dropkick-plugins"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "dropkick-core",
  "wasmi",
@@ -209,7 +209,7 @@ dependencies = [
 
 [[package]]
 name = "dropkick-wasm"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "dropkick-analysis",
  "dropkick-core",
