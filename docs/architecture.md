@@ -14,10 +14,23 @@ to follow a build from source to `AssembleResult`.
    Autoincluded routines execute once. The same user syntax tree runs on each
    pass. `assembler/statements.rs` dispatches statements, `evaluator.rs`
    computes values and `calls.rs` handles macros and pseudocommands.
-3. `assembler/passes.rs` repeats `Phase::Resolve` until definitions settle,
+3. `assembler/passes.rs` repeats the program until definitions settle,
    a fatal limit is hit or the pass allowance runs out (default 20).
-   Resolve passes need accurate sizes even when values are provisional.
-4. Unless a fatal error stopped the build, `Phase::Emit` runs once more.
+   The first pass is a `Phase::Resolve` pass. These passes need accurate sizes
+   even when values are provisional.
+4. The passes after it are normally `Phase::Trial`. A trial runs exactly like
+   `Resolve` and also records what the final pass would. If nothing changed,
+   nothing is unresolved, nothing failed, and it entered the same scopes and
+   defined the same names as the pass before, it becomes the final pass.
+   Otherwise its record is discarded. `.asserterror` always rejects the trial,
+   because changes inside it are not reported. So does reading a container or a
+   zero from the pass before, which can be equal but not the same, and defining
+   a matrix or command argument, which can change after it is compared. Code
+   that runs only for the result must ask `is_recording`, and must not change
+   how the rest of the pass runs. Strict mode, debug dumps and listings use
+   `Resolve` instead.
+5. Without an accepted trial, and unless a fatal error stopped the build,
+   `Phase::Emit` runs once more.
    This pass records user-facing execution diagnostics and final source mappings.
    If it has no errors, `report_unsettled` checks convergence again before
    `build_outputs` constructs the files. `output.rs` handles serialization.

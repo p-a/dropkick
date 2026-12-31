@@ -146,7 +146,7 @@ impl<'a> ExecCtx<'a> {
         self.tick();
         self.pass.call_sites.push(span.clone());
         let outer_call = self.lines.cur_call;
-        if self.pass.phase == Phase::Emit && self.memory.output.capture.is_none() {
+        if self.is_recording() && self.memory.output.capture.is_none() {
             self.lines.enter_call(span);
         }
         let body = |ctx: &mut Self| {

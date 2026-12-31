@@ -14,8 +14,13 @@ fn describe_block((address, bytes): &(u32, Vec<u8>)) -> String {
 impl ExecCtx<'_> {
     fn report_line(&mut self, line: String) {
         // Early print output survives pass resets and must count against the build budget.
-        self.charge_cache(std::mem::size_of::<String>() + line.len());
-        if !self.budget.fatal {
+        let bytes = std::mem::size_of::<String>() + line.len();
+        if self.pass.phase == Phase::Trial {
+            self.charge_trial(bytes);
+        } else {
+            self.charge_cache(bytes);
+        }
+        if !self.pass.trial_failed && !self.budget.fatal {
             self.messages.logs.push(line);
         }
     }
@@ -34,7 +39,7 @@ impl ExecCtx<'_> {
             if self.pass.phase != Phase::Resolve || self.messages.prints_settled {
                 return;
             }
-        } else if self.pass.phase != Phase::Emit {
+        } else if !self.is_recording() {
             return;
         }
         if value.is_unresolved() && early {
@@ -132,7 +137,7 @@ impl ExecCtx<'_> {
             (AssertTarget::Expr(ae), AssertTarget::Expr(ee)) => {
                 let a = self.eval_expr(ae);
                 let e = self.eval_expr(ee);
-                if self.pass.phase != Phase::Emit || a.is_unresolved() || e.is_unresolved() {
+                if !self.is_recording() || a.is_unresolved() || e.is_unresolved() {
                     return;
                 }
                 let passed = a.eq_val(&e);
@@ -158,7 +163,7 @@ impl ExecCtx<'_> {
             (AssertTarget::Block(ab), AssertTarget::Block(eb)) => {
                 let a = self.capture_assert_block(ab);
                 let e = self.capture_assert_block(eb);
-                if self.pass.phase != Phase::Emit {
+                if !self.is_recording() {
                     return;
                 }
                 let passed = if self.strict_kickass {
@@ -215,7 +220,7 @@ impl ExecCtx<'_> {
             self.messages.errors.extend(errors);
             return;
         }
-        if self.pass.phase != Phase::Emit {
+        if !self.is_recording() {
             return;
         }
         let line = match errors.first() {
@@ -233,6 +238,8 @@ impl ExecCtx<'_> {
     /// Restore the caller's diagnostics and convergence even if the body aborts.
     /// Fatal resource errors always escape the assertion.
     fn with_expected_error(&mut self, run: impl FnOnce(&mut Self)) -> Vec<Diagnostic> {
+        // Changes in the body are not reported, but they can change its outcome
+        self.reject_trial();
         let errors = std::mem::take(&mut self.messages.errors);
         let convergence = std::mem::take(&mut self.pass.convergence);
         let aborted = std::mem::take(&mut self.pass.aborted);

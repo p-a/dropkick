@@ -248,6 +248,13 @@ impl<'a> ExecCtx<'a> {
         }
         blocks
     }
+    /// Nothing needs the line tables of a rejected trial, and copies are not counted.
+    fn drop_rejected_lines(&self, blocks: &mut [MemoryBlock]) {
+        if self.pass.trial_failed {
+            blocks.iter_mut().for_each(|b| b.lines = Vec::new());
+        }
+    }
+
     /// Everything a segment contributes to an output, including the segments it pulls in.
     fn segment_output(
         &mut self,
@@ -256,20 +263,28 @@ impl<'a> ExecCtx<'a> {
         active: &mut Vec<String>,
     ) -> Vec<MemoryBlock> {
         if let Some(blocks) = done.get(name) {
-            let size: usize = blocks
+            let size: usize = blocks.iter().map(|b| b.bytes.len() + 64).sum();
+            let lines: usize = blocks
                 .iter()
-                .map(|b| b.bytes.len() + std::mem::size_of_val(b.lines.as_slice()) + 64)
+                .map(|b| std::mem::size_of_val(b.lines.as_slice()))
                 .sum();
-            self.charge(size);
-            return if self.budget.fatal {
-                Vec::new()
+            if self.pass.phase == Phase::Trial {
+                self.charge(size);
+                self.charge_trial(lines);
             } else {
-                blocks.clone()
-            };
+                self.charge(size + lines);
+            }
+            if self.budget.fatal {
+                return Vec::new();
+            }
+            let mut blocks = blocks.clone();
+            self.drop_rejected_lines(&mut blocks);
+            return blocks;
         }
-        let Some(seg) = self.memory.segments.get(name).cloned() else {
+        let Some(mut seg) = self.memory.segments.get(name).cloned() else {
             return Vec::new();
         };
+        self.drop_rejected_lines(&mut seg.blocks);
         if active.iter().any(|a| a == name) {
             self.error_code(
                 DiagnosticCode::CircularSegment,
@@ -315,6 +330,7 @@ impl<'a> ExecCtx<'a> {
             blocks = merge_overlaps(blocks);
         }
         blocks = self.modify_output(blocks, &seg.rules, &seg.span);
+        self.drop_rejected_lines(&mut blocks);
         done.insert(name.to_string(), blocks.clone());
         blocks
     }

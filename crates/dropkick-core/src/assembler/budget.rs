@@ -9,6 +9,8 @@ pub(super) struct ResourceBudget {
     value_bytes_at_start: usize,
     /// Memory used by the asset and modifier caches, which live as long as the build.
     cached_bytes: usize,
+    /// Memory used by what a trial records: printed lines and copies of line tables.
+    trial_bytes: usize,
     /// A resource limit was hit; later passes would only hit it again.
     pub(super) fatal: bool,
 }
@@ -49,11 +51,29 @@ impl ResourceBudget {
         self.cached_bytes = self.cached_bytes.saturating_add(bytes);
     }
 
+    pub(super) fn charge_trial(&mut self, bytes: usize) {
+        self.trial_bytes = self.trial_bytes.saturating_add(bytes);
+    }
+
+    pub(super) fn has_trial(&self) -> bool {
+        self.trial_bytes > 0
+    }
+
+    pub(super) fn keep_trial(&mut self) {
+        self.charge_cache(self.trial_bytes);
+        self.trial_bytes = 0;
+    }
+
+    pub(super) fn discard_trial(&mut self) {
+        self.trial_bytes = 0;
+    }
+
     pub(super) fn exceeds_memory_limit(&self) -> bool {
         let values = live_value_bytes().saturating_sub(self.value_bytes_at_start);
         self.allocated
             .saturating_add(values)
             .saturating_add(self.cached_bytes)
+            .saturating_add(self.trial_bytes)
             > MAX_MEMORY
     }
 }

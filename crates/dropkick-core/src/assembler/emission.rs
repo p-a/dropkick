@@ -27,7 +27,7 @@ impl<'a> ExecCtx<'a> {
         if self.memory.output.cur_block.is_none() {
             self.start_block(self.memory.output.pc, String::new(), false);
         }
-        if self.pass.phase == Phase::Emit && self.memory.output.capture.is_none() {
+        if self.is_recording() && self.memory.output.capture.is_none() {
             let addr = self.memory.logical_pc();
             self.lines
                 .record_line(&mut self.memory.output, addr, data.len() as u32);

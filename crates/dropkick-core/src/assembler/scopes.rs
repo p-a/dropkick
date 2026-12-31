@@ -17,6 +17,12 @@ pub(super) struct Scopes {
     entries: Vec<Scope>,
 }
 
+impl Scopes {
+    pub(super) fn count(&self) -> usize {
+        self.entries.len()
+    }
+}
+
 impl Default for Scopes {
     fn default() -> Self {
         let mut root = Scope::new(None, false);
@@ -56,6 +62,7 @@ impl<'a> ExecCtx<'a> {
 
     /// Get or create the scope `owner.name`, resolving outer names through `parent`.
     pub(super) fn named_scope(&mut self, owner: ScopeId, name: &Name, parent: ScopeId) -> ScopeId {
+        self.pass.note_path(Some(name), &self.lines.stmt_span);
         if let Some(&id) = self.names.scopes[owner].children.get(name) {
             self.names.scopes[id].parent = Some(parent);
             self.names.scopes[id].last_pass = self.pass.number;
@@ -94,6 +101,7 @@ impl<'a> ExecCtx<'a> {
         let mut existing = None;
         if self.names.transient_base.is_none() {
             self.pass.anon_scope_seq += 1;
+            self.pass.note_path(None, &self.lines.stmt_span);
             key = Some((parent, self.pass.anon_scope_seq));
             existing = self
                 .names
@@ -221,6 +229,7 @@ impl<'a> ExecCtx<'a> {
             return;
         }
         if !self.names.scopes[scope_id].is_transient {
+            self.pass.note_path(Some(name), span);
             self.charge(symbol_bytes(name));
         }
         let is_const = kind == SymbolKind::Constant;
@@ -281,6 +290,13 @@ impl<'a> ExecCtx<'a> {
         }
         if local || self.names.scopes[scope_id].is_transient {
             return;
+        }
+        if matches!(
+            self.names.scopes[scope_id].symbols[name].value,
+            Value::Matrix(_) | Value::CmdArg { .. }
+        ) {
+            // Compared here, although the script can still change them in this pass
+            self.reject_trial();
         }
         self.pass.convergence.defined_count += 1;
         match old {
@@ -389,6 +405,7 @@ impl<'a> ExecCtx<'a> {
                 .push((kind, name.clone(), built_in));
         }
         if !self.names.scopes[target].is_transient {
+            self.pass.note_path(Some(name), span);
             self.pass.convergence.defined_count += 1;
             let is_same = |r: Rc<Routine>| {
                 r.defined_pass > 0
@@ -430,6 +447,7 @@ impl<'a> ExecCtx<'a> {
                 span,
             );
         } else if !is_transient {
+            self.pass.note_path(Some(name), span);
             self.pass.convergence.defined_count += 1;
             if old.is_none_or(|(defined, is_same)| defined + 1 != pass || !is_same) {
                 self.mark_changed(name, span);
@@ -486,6 +504,10 @@ impl<'a> ExecCtx<'a> {
                 return Some(None);
             }
             self.pass.forward_zp |= later && symbol.zero_page;
+            // The value defined in this pass may turn out equal, but not the same
+            if later && self.pass.phase == Phase::Trial && !symbol.value.equal_is_same() {
+                self.pass.trial_failed = true;
+            }
             (
                 symbol.value.clone(),
                 symbol.forward || later,
