@@ -1,7 +1,7 @@
 //! Mutable containers, iterative destruction and cycle cleanup at the end of a build.
 use super::{memory::Footprint, JavaMap, Value};
+use crate::name::{Name, NameMap};
 use std::cell::{BorrowError, Cell, Ref, RefCell, RefMut};
-use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
 impl Value {
@@ -11,7 +11,7 @@ impl Value {
         match self {
             Self::List(list) => list.is_locked(),
             Self::Hashtable(map) => map.pass_stable.get(),
-            Self::StructInstance { fields, .. } => fields.pass_stable.get(),
+            Self::StructInstance(fields) => fields.pass_stable.get(),
             Self::Forward(inner) => inner.pass_stable(),
             _ => true,
         }
@@ -29,7 +29,7 @@ impl Value {
             let ptr = match item {
                 Value::List(v) => Rc::as_ptr(v).cast::<()>(),
                 Value::Hashtable(v) => Rc::as_ptr(v).cast::<()>(),
-                Value::StructInstance { fields, .. } => Rc::as_ptr(fields).cast::<()>(),
+                Value::StructInstance(fields) => Rc::as_ptr(fields).cast::<()>(),
                 _ => return,
             };
             if seen.insert(ptr) {
@@ -51,9 +51,9 @@ impl Value {
                     }
                     map.borrow().entries().map(|(_, item)| item).for_each(visit);
                 }
-                Value::StructInstance { fields, .. } => {
+                Value::StructInstance(fields) => {
                     fields.pass_stable.set(true);
-                    fields.fields().values().for_each(visit);
+                    fields.fields().iter().for_each(visit);
                 }
                 _ => unreachable!(),
             }
@@ -77,9 +77,9 @@ fn release(mut stack: Vec<Value>) {
                     stack.extend(data.items.get_mut().take_values());
                 }
             }
-            Value::StructInstance { fields, .. } => {
+            Value::StructInstance(fields) => {
                 if let Some(mut data) = Rc::into_inner(fields) {
-                    stack.extend(std::mem::take(data.fields.get_mut()).into_values());
+                    stack.append(data.fields.get_mut());
                 }
             }
             Value::CmdArg { value, .. } | Value::Forward(value) => stack.push(*value),
@@ -222,57 +222,128 @@ impl Drop for HashData {
     }
 }
 
-#[derive(Debug, Default)]
+/// The fields of one `.struct` definition, shared by all its instances.
+#[derive(Debug)]
+pub struct StructLayout {
+    names: Vec<Name>,
+    /// The names without repetitions. A field's slot is its position here.
+    unique: Vec<Name>,
+    slots: NameMap<usize>,
+    /// Counted for each instance.
+    bytes: usize,
+}
+
+impl StructLayout {
+    pub(crate) fn new(names: Vec<Name>) -> Rc<Self> {
+        let mut slots = NameMap::default();
+        let unique: Vec<Name> = names
+            .iter()
+            .filter(|name| {
+                let next = slots.len();
+                let slot = *slots.entry((*name).clone()).or_insert(next);
+                slot == next
+            })
+            .cloned()
+            .collect();
+        let keys: usize = unique.iter().map(|k| k.len() + SLOT_BYTES).sum();
+        Rc::new(Self {
+            names,
+            unique,
+            slots,
+            bytes: 2 * keys,
+        })
+    }
+
+    /// As written in the source.
+    pub fn names(&self) -> &[Name] {
+        &self.names
+    }
+
+    /// Of two values for the same name, the last one counts.
+    fn arrange(&self, mut values: Vec<Value>) -> Vec<Value> {
+        values.resize(self.names.len(), Value::Null);
+        if self.slots.len() == self.names.len() {
+            return values;
+        }
+        let mut fields = vec![Value::Null; self.slots.len()];
+        self.names
+            .iter()
+            .zip(values)
+            .for_each(|(name, value)| fields[self.slots[name]] = value);
+        fields
+    }
+}
+
+#[derive(Debug)]
 pub struct StructData {
     pass_stable: Cell<bool>,
-    pub(crate) order: Vec<String>,
-    fields: RefCell<HashMap<String, Value>>,
+    name: Name,
+    layout: Rc<StructLayout>,
+    /// One value for each slot in the layout.
+    fields: RefCell<Vec<Value>>,
     /// Held only so that the memory is given back when the struct is dropped.
     _footprint: Footprint,
 }
 
 impl StructData {
-    pub(super) fn fields(&self) -> Ref<'_, HashMap<String, Value>> {
+    pub(super) fn fields(&self) -> Ref<'_, Vec<Value>> {
         self.fields.borrow()
     }
 
-    pub fn new(name: &str, fields: HashMap<String, Value>) -> Rc<Self> {
-        let mut order = fields.keys().cloned().collect::<Vec<_>>();
-        order.sort();
-        Self::ordered(name, order, fields)
-    }
-    pub(crate) fn ordered(
-        name: &str,
-        order: Vec<String>,
-        fields: HashMap<String, Value>,
-    ) -> Rc<Self> {
-        let keys: usize = fields.keys().map(|k| k.len() + SLOT_BYTES).sum();
-        let footprint = Footprint::new(name.len() + 2 * keys);
+    /// Fields without a value are null.
+    pub(crate) fn new(name: &Name, layout: Rc<StructLayout>, values: Vec<Value>) -> Rc<Self> {
         Rc::new(Self {
-            order,
             pass_stable: Cell::new(false),
-            fields: RefCell::new(fields),
-            _footprint: footprint,
+            fields: RefCell::new(layout.arrange(values)),
+            _footprint: Footprint::new(name.len() + layout.bytes),
+            name: name.clone(),
+            layout,
         })
     }
 
-    pub fn get(&self, field: &str) -> Option<Value> {
-        self.fields.borrow().get(field).cloned()
+    /// The name of the `.struct`.
+    pub fn name(&self) -> &Name {
+        &self.name
     }
 
-    pub fn set(&self, field: &str, value: Value) {
-        let old = self.fields.borrow_mut().insert(field.to_string(), value);
+    pub(crate) fn names(&self) -> &[Name] {
+        self.layout.names()
+    }
+
+    pub(crate) fn slot(&self, field: &Name) -> Option<usize> {
+        self.layout.slots.get(field).copied()
+    }
+
+    pub(crate) fn get(&self, slot: usize) -> Value {
+        self.fields.borrow()[slot].clone()
+    }
+
+    pub(crate) fn set(&self, slot: usize, value: Value) {
+        let old = std::mem::replace(&mut self.fields.borrow_mut()[slot], value);
         drop(old);
+    }
+
+    /// Compare fields by name: two definitions may list the same fields in a different order.
+    pub(super) fn all_fields(
+        &self,
+        other: &Self,
+        mut same: impl FnMut(&Value, &Value) -> bool,
+    ) -> bool {
+        let (a, b) = (self.fields(), other.fields());
+        // Ordered, so that a comparison that hits its limit always does so at the same place
+        a.len() == b.len()
+            && self
+                .layout
+                .unique
+                .iter()
+                .zip(a.iter())
+                .all(|(name, value)| other.slot(name).is_some_and(|slot| same(value, &b[slot])))
     }
 }
 
 impl Drop for StructData {
     fn drop(&mut self) {
-        release(
-            std::mem::take(self.fields.get_mut())
-                .into_values()
-                .collect(),
-        );
+        release(std::mem::take(self.fields.get_mut()));
     }
 }
 
@@ -348,9 +419,7 @@ impl ContainerTracker {
                 }
                 WeakContainer::Struct(w) => {
                     if let Some(rc) = w.upgrade() {
-                        let vals: Vec<Value> = std::mem::take(&mut *rc.fields.borrow_mut())
-                            .into_values()
-                            .collect();
+                        let vals = std::mem::take(&mut *rc.fields.borrow_mut());
                         release(vals);
                     }
                 }

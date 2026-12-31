@@ -89,7 +89,7 @@ impl Parser {
         };
         Some(Stmt {
             kind: StmtKind::Modify {
-                name: mname,
+                name: mname.to_string(),
                 args,
                 body,
             },
@@ -116,7 +116,7 @@ impl Parser {
             } else if first.eq_ignore_ascii_case("exec") {
                 self.pos += 1;
                 kind = PluginDeclKind::Exec;
-                name = Some(self.expect_ident().ok()?);
+                name = Some(self.expect_ident().ok()?.to_string());
             } else {
                 self.pos += 1;
                 name = Some(first);

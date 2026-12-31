@@ -457,7 +457,7 @@ impl Parser {
                     }),
                     _ => Some(Expr {
                         kind: ExprKind::Ident {
-                            name: s,
+                            name: s.into(),
                             root: false,
                         },
                         span: tok.span,

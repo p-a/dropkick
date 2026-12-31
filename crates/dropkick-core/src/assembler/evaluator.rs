@@ -370,7 +370,10 @@ impl<'a> ExecCtx<'a> {
         value: &Expr,
         span: &SourceSpan,
     ) -> Value {
-        let (rv, mut forward) = self.eval_tracked(value);
+        let (rv, mut forward) = match self.eval_append(op, target, value) {
+            Some(result) => result,
+            None => self.eval_tracked(value),
+        };
         match &target.kind {
             ExprKind::Ident { name, root } => {
                 let Some(scope) = self.assignable_scope(name, *root, span) else {
@@ -379,14 +382,17 @@ impl<'a> ExecCtx<'a> {
                 let new = match op.binary_op() {
                     None => rv,
                     Some(op) => {
-                        let cur = self.names.scopes[scope].vars[name].clone();
-                        forward |= cur.forward;
-                        self.eval_binary(op, cur.value, rv, span)
+                        let var = &self.names.scopes[scope].vars[name];
+                        forward |= var.forward;
+                        let cur = var.value.clone();
+                        self.eval_in_place(op, target, cur, rv, span)
                     }
                 };
                 self.pass.forward |= forward;
                 let var = Variable::new(new.clone(), forward);
-                self.names.scopes[scope].vars.insert(name.clone(), var);
+                if let Some(slot) = self.names.scopes[scope].vars.get_mut(name) {
+                    *slot = var;
+                }
                 new
             }
             ExprKind::Member { object, field } => {
@@ -394,23 +400,24 @@ impl<'a> ExecCtx<'a> {
                 if obj.is_unresolved() || rv.is_unresolved() {
                     return Value::Unresolved;
                 }
-                let Value::StructInstance { name, fields } = obj else {
+                let Value::StructInstance(fields) = obj else {
                     return self.fail_code(
                         DiagnosticCode::InvalidAssignment,
                         "Invalid member assignment target",
                         span,
                     );
                 };
-                let Some(cur) = fields.get(field) else {
+                let Some(slot) = fields.slot(field) else {
                     return self.fail_code(
                         DiagnosticCode::UnknownMember,
-                        format!("Struct '{name}' has no field '{field}'"),
+                        format!("Struct '{}' has no field '{field}'", fields.name()),
                         span,
                     );
                 };
                 let new = match op.binary_op() {
                     None => rv,
                     Some(op) => {
+                        let cur = fields.get(slot);
                         forward |= matches!(cur, Value::Forward(_));
                         let cur = self.read_element(cur);
                         self.eval_binary(op, cur, rv, span)
@@ -418,7 +425,7 @@ impl<'a> ExecCtx<'a> {
                 };
                 self.pass.forward |= forward;
                 if !new.is_unresolved() {
-                    fields.set(field, wrap_forward(new.clone(), forward));
+                    fields.set(slot, wrap_forward(new.clone(), forward));
                 }
                 new
             }
@@ -428,6 +435,61 @@ impl<'a> ExecCtx<'a> {
                 span,
             ),
         }
+    }
+
+    /// `name = name + value`, which is how scripts build text.
+    fn eval_append(&mut self, op: AssignOp, target: &Expr, value: &Expr) -> Option<(Value, bool)> {
+        let ExprKind::Ident { name, root } = &target.kind else {
+            return None;
+        };
+        let ExprKind::Binary {
+            op: add,
+            left,
+            right,
+        } = &value.kind
+        else {
+            return None;
+        };
+        let same =
+            matches!(&left.kind, ExprKind::Ident { name: n, root: r } if (n, r) == (name, root));
+        // At the depth limit the usual path reports the error
+        if op.binary_op().is_some()
+            || *add != BinaryOp::Add
+            || !same
+            || self.pass.aborted
+            || self.pass.eval_depth >= MAX_EVAL_DEPTH
+        {
+            return None;
+        }
+        let outer = std::mem::take(&mut self.pass.forward);
+        self.pass.eval_depth += 1;
+        let lv = self.eval_expr(left);
+        let rv = self.eval_expr(right);
+        let value = self.eval_in_place(*add, target, lv, rv, &value.span);
+        self.pass.eval_depth -= 1;
+        let forward = self.pass.forward;
+        self.pass.forward |= outer;
+        Some((value, forward))
+    }
+
+    /// `current op value`, where `current` is the value of `target` and the result replaces it.
+    /// Copying long text for each addition would make building it quadratic.
+    fn eval_in_place(
+        &mut self,
+        op: BinaryOp,
+        target: &Expr,
+        current: Value,
+        value: Value,
+        span: &SourceSpan,
+    ) -> Value {
+        let _held = match &target.kind {
+            // Text with raw units is rebuilt instead of extended
+            ExprKind::Ident { name, root } if op == BinaryOp::Add && !value.has_raw_units() => {
+                self.take_text(name, *root, &current)
+            }
+            _ => None,
+        };
+        self.eval_binary(op, current, value, span)
     }
 
     fn eval_inc_dec(&mut self, target: &Expr, inc: bool, prefix: bool, span: &SourceSpan) -> Value {
@@ -474,7 +536,7 @@ impl<'a> ExecCtx<'a> {
         }
     }
 
-    fn eval_member(&mut self, obj: &Value, field: &str, span: &SourceSpan) -> Value {
+    fn eval_member(&mut self, obj: &Value, field: &Name, span: &SourceSpan) -> Value {
         match obj {
             Value::Unresolved => Value::Unresolved,
             Value::ScopeRef(id, serial)
@@ -498,7 +560,7 @@ impl<'a> ExecCtx<'a> {
                     span,
                 ),
             },
-            Value::Sid(sid) => match field {
+            Value::Sid(sid) => match field.as_str() {
                 "location" => Value::int(sid.location as i64),
                 "init" => Value::int(sid.init as i64),
                 "play" => Value::int(sid.play as i64),
@@ -520,7 +582,7 @@ impl<'a> ExecCtx<'a> {
                     span,
                 ),
             },
-            Value::Picture(pic) => match field {
+            Value::Picture(pic) => match field.as_str() {
                 "width" => Value::int(pic.width as i64),
                 "height" => Value::int(pic.height as i64),
                 _ => self.fail_code(
@@ -529,11 +591,11 @@ impl<'a> ExecCtx<'a> {
                     span,
                 ),
             },
-            Value::StructInstance { name, fields } => match fields.get(field) {
-                Some(v) => self.read_element(v),
+            Value::StructInstance(fields) => match fields.slot(field) {
+                Some(slot) => self.read_element(fields.get(slot)),
                 None => self.fail_code(
                     DiagnosticCode::UnknownMember,
-                    format!("Struct '{name}' has no field '{field}'"),
+                    format!("Struct '{}' has no field '{field}'", fields.name()),
                     span,
                 ),
             },
@@ -559,7 +621,7 @@ impl<'a> ExecCtx<'a> {
                     }
                     let vals: Vec<Value> = args.iter().map(|a| self.eval_arg(a)).collect();
                     return self
-                        .call_user_function(&[scope], field, vals, span)
+                        .call_user_function(scope, false, field, vals, span)
                         .unwrap_or_else(|_| {
                             self.fail_code(
                                 DiagnosticCode::UnknownFunction,
@@ -571,7 +633,7 @@ impl<'a> ExecCtx<'a> {
                 // A pseudocommand knows its operand syntax before the address resolves.
                 let outer = self.pass.forward;
                 let obj = self.eval_expr(object);
-                if field == "getType" && matches!(obj, Value::CmdArg { .. }) {
+                if field.as_str() == "getType" && matches!(obj, Value::CmdArg { .. }) {
                     self.pass.forward = outer;
                 }
                 let vals: Vec<Value> = args.iter().map(|a| self.eval_arg(a)).collect();
@@ -579,8 +641,8 @@ impl<'a> ExecCtx<'a> {
             }
             ExprKind::Ident { name, root } => {
                 let vals: Vec<Value> = args.iter().map(|a| self.eval_arg(a)).collect();
-                let scopes: Vec<ScopeId> = self.scope_chain(*root).collect();
-                self.call_user_function(&scopes, name, vals, span)
+                let start = self.lookup_start(*root);
+                self.call_user_function(start, true, name, vals, span)
                     .unwrap_or_else(|vals| self.eval_builtin_call(name, vals, span))
             }
             _ => self.fail_code(DiagnosticCode::TypeMismatch, "Invalid call target", span),
@@ -591,64 +653,64 @@ impl<'a> ExecCtx<'a> {
     /// Hands the arguments back when there is none by that name.
     fn call_user_function(
         &mut self,
-        scopes: &[ScopeId],
-        name: &str,
+        start: ScopeId,
+        outer: bool,
+        name: &Name,
         args: Vec<Value>,
         span: &SourceSpan,
     ) -> Result<Value, Vec<Value>> {
-        let find = |arity| {
-            scopes
-                .iter()
-                .find_map(|&id| self.routine_in(id, RoutineKind::Function, name, arity))
-        };
-        if let Some(f) = find(Some(args.len())) {
+        if let Some(f) = self.function_from(start, outer, name, Some(args.len())) {
             return Ok(self.invoke_user_function(&f, args, span));
         }
-        if let Some(fields) = scopes.iter().find_map(|&id| self.struct_in(id, name)) {
-            return Ok(self.construct_struct(name, &fields, args, span));
+        let layout = self
+            .scopes_from(start, outer)
+            .find_map(|id| self.struct_in(id, name));
+        if let Some(layout) = layout {
+            return Ok(self.construct_struct(name, layout, args, span));
         }
-        if find(None).is_some() && !is_builtin(name) {
+        if self.function_from(start, outer, name, None).is_some() && !is_builtin(name) {
             let msg = format!("Function '{name}' does not take {} argument(s)", args.len());
             return Ok(self.fail_code(DiagnosticCode::InvalidArgumentCount, msg, span));
         }
         Err(args)
     }
 
+    fn function_from(
+        &self,
+        start: ScopeId,
+        outer: bool,
+        name: &Name,
+        arity: Option<usize>,
+    ) -> Option<Rc<Routine>> {
+        self.scopes_from(start, outer)
+            .find_map(|id| self.routine_in(id, RoutineKind::Function, name, arity))
+    }
+
     fn construct_struct(
         &mut self,
-        name: &str,
-        fields: &[String],
+        name: &Name,
+        layout: Rc<StructLayout>,
         args: Vec<Value>,
         span: &SourceSpan,
     ) -> Value {
         if args.iter().any(Value::is_unresolved) {
             return Value::Unresolved;
         }
-        if !args.is_empty() && args.len() != fields.len() {
+        let expected = layout.names().len();
+        if !args.is_empty() && args.len() != expected {
             return self.fail_code(
                 DiagnosticCode::InvalidArgumentCount,
                 format!(
-                    "Struct '{name}' has {} field(s), found {} argument(s)",
-                    fields.len(),
+                    "Struct '{name}' has {expected} field(s), found {} argument(s)",
                     args.len()
                 ),
                 span,
             );
         }
-        let values = args
-            .into_iter()
-            .chain(std::iter::repeat_with(|| Value::Null));
-        let data = StructData::ordered(
-            name,
-            fields.to_vec(),
-            fields.iter().cloned().zip(values).collect(),
-        );
+        let data = StructData::new(name, layout, args);
         self.containers.track_struct(&data);
         self.check_memory();
-        Value::StructInstance {
-            name: name.to_string(),
-            fields: data,
-        }
+        Value::StructInstance(data)
     }
 
     fn invoke_user_function(&mut self, f: &Routine, args: Vec<Value>, span: &SourceSpan) -> Value {

@@ -14,6 +14,7 @@ use crate::cpu::{at, builtin_opcode_constants, AddrMode, Cpu, ForceMode};
 use crate::encoding::TextEncoding;
 use crate::lexer::lex_items;
 use crate::limits::*;
+use crate::name::{Name, NameMap};
 use crate::output::{
     build_bin, build_prg, format_memory_map, format_symbol_tree, format_vice_symbols_tree,
     merge_lines, merge_overlaps, output_lines, BlockLine, LineCall, LineEntry, MemoryBlock,
@@ -28,7 +29,8 @@ use crate::preproc::Preprocessor;
 use crate::sid::SidData;
 use crate::span::{Diagnostic, DiagnosticCode, DiagnosticSeverity, SourceSpan};
 use crate::value::{
-    live_value_bytes, Change, ContainerTracker, HashData, ListData, StructData, Value,
+    live_value_bytes, Change, ContainerTracker, Footprint, HashData, ListData, StructData,
+    StructLayout, Value,
 };
 use crate::vfs::FileProvider;
 
@@ -194,7 +196,7 @@ const DEFAULT_PC: u32 = 0x2000;
 /// A `.function`, `.macro` or `.pseudocommand` definition.
 #[derive(Debug)]
 struct Routine {
-    params: Rc<Vec<String>>,
+    params: Rc<Vec<Name>>,
     body: Rc<Vec<Stmt>>,
     def_scope: ScopeId,
     defined_pass: usize,
@@ -209,7 +211,7 @@ enum RoutineKind {
 
 impl RoutineKind {
     /// Functions may be overloaded on the number of arguments, the others may not.
-    fn conflicts(self, known: &Routine, params: &[String]) -> bool {
+    fn conflicts(self, known: &Routine, params: &[Name]) -> bool {
         self != Self::Function || known.params.len() == params.len()
     }
 
@@ -224,21 +226,21 @@ impl RoutineKind {
 
 #[derive(Debug)]
 struct StructType {
-    fields: Rc<Vec<String>>,
+    layout: Rc<StructLayout>,
     defined_pass: usize,
 }
 
 /// Definitions are rare per scope, so they live behind one pointer to keep scopes small.
 #[derive(Debug, Default)]
 struct Definitions {
-    functions: HashMap<String, Vec<Rc<Routine>>>,
-    macros: HashMap<String, Vec<Rc<Routine>>>,
-    pseudocmds: HashMap<String, Vec<Rc<Routine>>>,
-    structs: HashMap<String, StructType>,
+    functions: NameMap<Vec<Rc<Routine>>>,
+    macros: NameMap<Vec<Rc<Routine>>>,
+    pseudocmds: NameMap<Vec<Rc<Routine>>>,
+    structs: NameMap<StructType>,
 }
 
 impl Definitions {
-    fn table(&self, kind: RoutineKind) -> &HashMap<String, Vec<Rc<Routine>>> {
+    fn table(&self, kind: RoutineKind) -> &NameMap<Vec<Rc<Routine>>> {
         match kind {
             RoutineKind::Function => &self.functions,
             RoutineKind::Macro => &self.macros,
@@ -246,7 +248,7 @@ impl Definitions {
         }
     }
 
-    fn table_mut(&mut self, kind: RoutineKind) -> &mut HashMap<String, Vec<Rc<Routine>>> {
+    fn table_mut(&mut self, kind: RoutineKind) -> &mut NameMap<Vec<Rc<Routine>>> {
         match kind {
             RoutineKind::Function => &mut self.functions,
             RoutineKind::Macro => &mut self.macros,
@@ -326,11 +328,11 @@ struct Scope {
     is_pinned: bool,
     /// New anonymous scope with no references to its constants before declaration.
     local_constants: bool,
-    symbols: HashMap<String, Symbol>,
+    symbols: NameMap<Symbol>,
     /// Named child scopes (for `scopeName.label` lookups and namespaces).
-    children: HashMap<String, ScopeId>,
+    children: NameMap<ScopeId>,
     /// Mutable `.var` bindings (reset each pass).
-    vars: HashMap<String, Variable>,
+    vars: NameMap<Variable>,
     defs: Option<Box<Definitions>>,
 }
 
@@ -346,9 +348,9 @@ impl Scope {
             is_transient,
             is_pinned: false,
             local_constants: false,
-            symbols: HashMap::new(),
-            children: HashMap::new(),
-            vars: HashMap::new(),
+            symbols: NameMap::default(),
+            children: NameMap::default(),
+            vars: NameMap::default(),
             defs: None,
         }
     }

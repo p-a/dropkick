@@ -21,19 +21,19 @@ pub(super) fn check(auto: &[Stmt], source: &[Stmt], diagnostics: &mut Vec<Diagno
 
 #[derive(Default)]
 struct Names {
-    values: HashSet<String>,
-    functions: HashMap<String, HashSet<usize>>,
-    macros: HashMap<String, HashSet<usize>>,
-    commands: HashSet<String>,
+    values: HashSet<Name>,
+    functions: HashMap<Name, HashSet<usize>>,
+    macros: HashMap<Name, HashSet<usize>>,
+    commands: HashSet<Name>,
     multi: HashMap<String, (usize, usize)>,
-    namespaces: HashMap<String, Names>,
+    namespaces: HashMap<Name, Names>,
 }
 
 // A second .filenamespace starts a sibling, not another nesting level.
-fn file_sections(body: &[Stmt]) -> impl Iterator<Item = (Option<&str>, &[Stmt])> {
+fn file_sections(body: &[Stmt]) -> impl Iterator<Item = (Option<&Name>, &[Stmt])> {
     body.chunk_by(|_, next| !matches!(next.kind, StmtKind::FileNamespace { .. }))
         .map(|part| match &part[0].kind {
-            StmtKind::FileNamespace { name } => (Some(name.as_str()), &part[1..]),
+            StmtKind::FileNamespace { name } => (Some(name), &part[1..]),
             _ => (None, part),
         })
 }
@@ -73,11 +73,11 @@ impl Names {
                         .or_default()
                         .insert(params.len());
                 }
-                StructDef { name, fields } => {
+                StructDef { name, layout } => {
                     self.functions
                         .entry(name.clone())
                         .or_default()
-                        .extend([0, fields.len()]);
+                        .extend([0, layout.names().len()]);
                 }
                 MacroDef { name, params, .. } => {
                     self.macros
@@ -96,9 +96,9 @@ impl Names {
             }
         }
     }
-    fn namespace(&mut self, name: &str, body: &[Stmt]) {
-        self.values.insert(name.to_owned());
-        let child = self.namespaces.entry(name.to_owned()).or_default();
+    fn namespace(&mut self, name: &Name, body: &[Stmt]) {
+        self.values.insert(name.clone());
+        let child = self.namespaces.entry(name.clone()).or_default();
         with_stack(|| child.collect(body));
     }
 
@@ -145,7 +145,7 @@ impl Names {
         }
     }
 
-    fn label(&mut self, label: &Option<(String, bool)>) {
+    fn label(&mut self, label: &Option<(Name, bool)>) {
         if let Some((name, _)) = label {
             self.values.insert(name.clone());
         }
@@ -231,7 +231,7 @@ impl Resolver<'_> {
 
     fn check_call(
         &mut self,
-        name: &str,
+        name: &Name,
         root: bool,
         arity: usize,
         is_macro: bool,
@@ -290,7 +290,7 @@ impl Resolver<'_> {
             self.expr(e);
         }
     }
-    fn block(&mut self, body: &[Stmt], params: &[String]) {
+    fn block(&mut self, body: &[Stmt], params: &[Name]) {
         let mut local = Names::default();
         local.collect(body);
         local.values.extend(params.iter().cloned());
@@ -298,9 +298,9 @@ impl Resolver<'_> {
         self.statements(body);
         self.scopes.pop();
     }
-    fn bind(&mut self, name: &str, root: bool) {
+    fn bind(&mut self, name: &Name, root: bool) {
         let index = if root { 0 } else { self.scopes.len() - 1 };
-        self.scopes[index].values.insert(name.to_owned());
+        self.scopes[index].values.insert(name.clone());
     }
     fn statements(&mut self, body: &[Stmt]) {
         for (name, part) in file_sections(body) {
@@ -313,7 +313,7 @@ impl Resolver<'_> {
             }
         }
     }
-    fn namespace(&mut self, name: &str, body: &[Stmt]) {
+    fn namespace(&mut self, name: &Name, body: &[Stmt]) {
         let names = self
             .scopes
             .last_mut()
@@ -328,7 +328,7 @@ impl Resolver<'_> {
             .last_mut()
             .unwrap()
             .namespaces
-            .insert(name.to_owned(), names);
+            .insert(name.clone(), names);
     }
     fn statement(&mut self, stmt: &Stmt) {
         use StmtKind::*;
@@ -386,7 +386,7 @@ impl Resolver<'_> {
             Fill { count, expr, .. } => {
                 self.expr(count);
                 self.scopes.push(Names::default());
-                self.bind("i", false);
+                self.bind(&Name::new("i"), false);
                 self.expressions(expr);
                 self.scopes.pop();
             }

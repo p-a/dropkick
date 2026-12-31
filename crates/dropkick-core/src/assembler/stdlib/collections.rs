@@ -3,27 +3,37 @@ use super::*;
 impl ExecCtx<'_> {
     pub(super) fn call_struct_method(
         &mut self,
-        name: String,
         fields: Rc<StructData>,
         op: StructMethod,
         args: Vec<Value>,
         span: &SourceSpan,
     ) -> Value {
         match op {
-            StructMethod::Name => self.text(name),
-            StructMethod::Count => Value::int(fields.order.len() as i64),
-            StructMethod::Fields => self.new_list(fields.order.iter().map(Value::text).collect()),
+            StructMethod::Name => self.text(fields.name().to_string()),
+            StructMethod::Count => Value::int(fields.names().len() as i64),
+            StructMethod::Fields => {
+                let names = fields.names().iter().map(|f| Value::text(f.as_str()));
+                self.new_list(names.collect())
+            }
             StructMethod::Lock => {
-                let value = Value::StructInstance { name, fields };
+                let value = Value::StructInstance(fields);
                 value.lock_graph(self.strict_kickass);
                 value
             }
             StructMethod::Get | StructMethod::Set => {
                 let key = self.read_element(args[0].clone());
-                let field = if let Value::String(s) = &key {
-                    &**s
-                } else if let Some(i) = self.index_arg(&key, fields.order.len(), span) {
-                    fields.order[i].as_str()
+                let slot = if let Value::String(field) = &key {
+                    let Some(slot) = Name::find(field).and_then(|name| fields.slot(&name)) else {
+                        return self.fail_code(
+                            DiagnosticCode::UnknownMember,
+                            format!("Unknown field name: {}", &**field),
+                            span,
+                        );
+                    };
+                    slot
+                } else if let Some(i) = self.index_arg(&key, fields.names().len(), span) {
+                    // The slot of its name: a name can be listed twice
+                    fields.slot(&fields.names()[i]).unwrap_or(i)
                 } else {
                     return self.fail_code(
                         DiagnosticCode::TypeMismatch,
@@ -31,18 +41,11 @@ impl ExecCtx<'_> {
                         span,
                     );
                 };
-                let Some(value) = fields.get(field) else {
-                    return self.fail_code(
-                        DiagnosticCode::UnknownMember,
-                        format!("Unknown field name: {field}"),
-                        span,
-                    );
-                };
                 if op == StructMethod::Set {
-                    fields.set(field, args[1].clone());
+                    fields.set(slot, args[1].clone());
                     Value::Null
                 } else {
-                    self.read_element(value)
+                    self.read_element(fields.get(slot))
                 }
             }
         }

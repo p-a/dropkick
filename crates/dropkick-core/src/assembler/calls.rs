@@ -3,15 +3,15 @@ use super::*;
 /// A preceding .label already has a value. An inline call label receives the PC.
 #[derive(Clone, Copy)]
 pub(super) struct CallLabel<'a> {
-    name: &'a str,
+    name: &'a Name,
     root: bool,
     define: bool,
 }
 
 impl<'a> CallLabel<'a> {
     pub(super) fn for_call(
-        inline: &'a Option<(String, bool)>,
-        previous: Option<(&'a str, bool)>,
+        inline: &'a Option<(Name, bool)>,
+        previous: Option<(&'a Name, bool)>,
     ) -> Option<Self> {
         if let Some((name, root)) = inline {
             Some(Self {

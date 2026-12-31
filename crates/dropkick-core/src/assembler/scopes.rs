@@ -55,7 +55,7 @@ impl<'a> ExecCtx<'a> {
     }
 
     /// Get or create the scope `owner.name`, resolving outer names through `parent`.
-    pub(super) fn named_scope(&mut self, owner: ScopeId, name: &str, parent: ScopeId) -> ScopeId {
+    pub(super) fn named_scope(&mut self, owner: ScopeId, name: &Name, parent: ScopeId) -> ScopeId {
         if let Some(&id) = self.names.scopes[owner].children.get(name) {
             self.names.scopes[id].parent = Some(parent);
             self.names.scopes[id].last_pass = self.pass.number;
@@ -69,11 +69,9 @@ impl<'a> ExecCtx<'a> {
         }
         let id = self.push_scope(parent);
         self.names.scopes[id].named_depth = depth;
-        self.names.scopes[owner]
-            .children
-            .insert(name.to_string(), id);
+        self.names.scopes[owner].children.insert(name.clone(), id);
         if self.names.transient_base.is_some_and(|base| owner.0 < base) {
-            self.names.transient_links.push((owner, name.to_string()));
+            self.names.transient_links.push((owner, name.clone()));
         }
         id
     }
@@ -132,7 +130,7 @@ impl<'a> ExecCtx<'a> {
             return;
         }
         if !self.names.scopes[id].is_pinned {
-            self.names.scopes[id].vars = HashMap::new();
+            self.names.scopes[id].vars = NameMap::default();
         }
         if let (Some(key), None) = (key, existing) {
             self.names.anon_scopes.insert(key, id);
@@ -183,7 +181,7 @@ impl<'a> ExecCtx<'a> {
         defined_pass == 0 || defined_pass + 1 >= self.pass.number
     }
 
-    fn is_declared_in(&self, scope_id: ScopeId, name: &str) -> bool {
+    fn is_declared_in(&self, scope_id: ScopeId, name: &Name) -> bool {
         let scope = &self.names.scopes[scope_id];
         scope.vars.contains_key(name)
             || scope
@@ -192,14 +190,14 @@ impl<'a> ExecCtx<'a> {
                 .is_some_and(|s| s.defined_pass == self.pass.number && self.pass.number > 0)
     }
 
-    pub(super) fn define_label(&mut self, (name, root): (&str, bool), span: &SourceSpan) {
+    pub(super) fn define_label(&mut self, (name, root): (&Name, bool), span: &SourceSpan) {
         let pc = self.memory.logical_pc();
         self.define_symbol((name, root), Value::int(pc), SymbolKind::Label, false, span);
     }
 
     pub(super) fn define_symbol(
         &mut self,
-        (name, root): (&str, bool),
+        (name, root): (&Name, bool),
         value: Value,
         kind: SymbolKind,
         forward: bool,
@@ -234,7 +232,7 @@ impl<'a> ExecCtx<'a> {
             || self
                 .pass
                 .last_lookup
-                .get(name)
+                .get(name.index())
                 .is_some_and(|&next| next > scope.serial)
         {
             scope.local_constants = false;
@@ -274,12 +272,12 @@ impl<'a> ExecCtx<'a> {
         let symbols = &mut self.names.scopes[scope_id].symbols;
         let old = match symbols.get_mut(name) {
             Some(slot) => Some(std::mem::replace(slot, symbol)),
-            None => symbols.insert(name.to_string(), symbol),
+            None => symbols.insert(name.clone(), symbol),
         };
         if let Some(built_in) = old.as_ref().filter(|s| s.defined_pass == 0) {
             self.names
                 .shadowed_symbols
-                .push((name.to_string(), built_in.value.clone()));
+                .push((name.clone(), built_in.value.clone()));
         }
         if local || self.names.scopes[scope_id].is_transient {
             return;
@@ -293,7 +291,7 @@ impl<'a> ExecCtx<'a> {
                         .container_checks
                         .push(context::ContainerCheck {
                             scope: scope_id,
-                            name: name.to_string(),
+                            name: name.clone(),
                             old: old.value,
                             span: span.clone(),
                         });
@@ -313,7 +311,7 @@ impl<'a> ExecCtx<'a> {
     pub(super) fn declare_var(
         &mut self,
         scope_id: ScopeId,
-        name: &str,
+        name: &Name,
         var: Variable,
         span: &SourceSpan,
     ) {
@@ -325,16 +323,14 @@ impl<'a> ExecCtx<'a> {
             );
             return;
         }
-        self.names.scopes[scope_id]
-            .vars
-            .insert(name.to_string(), var);
+        self.names.scopes[scope_id].vars.insert(name.clone(), var);
     }
 
     pub(super) fn define_routine(
         &mut self,
         kind: RoutineKind,
-        (name, root): (&str, bool),
-        params: &Rc<Vec<String>>,
+        (name, root): (&Name, bool),
+        params: &Rc<Vec<Name>>,
         body: &Rc<Vec<Stmt>>,
         span: &SourceSpan,
     ) {
@@ -364,7 +360,7 @@ impl<'a> ExecCtx<'a> {
             .defs
             .get_or_insert_with(Default::default)
             .table_mut(kind);
-        let known = table.entry(name.to_string()).or_default();
+        let known = table.entry(name.clone()).or_default();
         let previous = known
             .iter()
             .position(|r| kind.conflicts(r, params))
@@ -390,7 +386,7 @@ impl<'a> ExecCtx<'a> {
         if let Some(built_in) = previous.clone().filter(|r| r.defined_pass == 0 && pass > 0) {
             self.names
                 .shadowed_routines
-                .push((kind, name.to_string(), built_in));
+                .push((kind, name.clone(), built_in));
         }
         if !self.names.scopes[target].is_transient {
             self.pass.convergence.defined_count += 1;
@@ -408,8 +404,8 @@ impl<'a> ExecCtx<'a> {
 
     pub(super) fn define_struct(
         &mut self,
-        name: &str,
-        fields: &Rc<Vec<String>>,
+        name: &Name,
+        layout: &Rc<StructLayout>,
         span: &SourceSpan,
     ) {
         let pass = self.pass.number;
@@ -420,13 +416,13 @@ impl<'a> ExecCtx<'a> {
             .get_or_insert_with(Default::default)
             .structs
             .insert(
-                name.to_string(),
+                name.clone(),
                 StructType {
-                    fields: fields.clone(),
+                    layout: layout.clone(),
                     defined_pass: pass,
                 },
             )
-            .map(|s| (s.defined_pass, Rc::ptr_eq(&s.fields, fields)));
+            .map(|s| (s.defined_pass, Rc::ptr_eq(&s.layout, layout)));
         if old.is_some_and(|(defined, _)| defined == pass) {
             self.error_code(
                 DiagnosticCode::DuplicateSymbol,
@@ -446,16 +442,37 @@ impl<'a> ExecCtx<'a> {
         &self,
         root_only: bool,
     ) -> impl Iterator<Item = ScopeId> + use<'_, 'a> {
-        let start = if root_only {
+        self.scopes_from(self.lookup_start(root_only), true)
+    }
+
+    /// Where the search for a name begins: at the root for `@name`.
+    pub(super) fn lookup_start(&self, root_only: bool) -> ScopeId {
+        if root_only {
             ScopeId::ROOT
         } else {
             self.names.current_scope
-        };
-        std::iter::successors(Some(start), move |&id| self.names.scopes[id].parent)
+        }
+    }
+
+    /// `start`, followed by the scopes around it if `outer` is set.
+    pub(super) fn scopes_from(
+        &self,
+        start: ScopeId,
+        outer: bool,
+    ) -> impl Iterator<Item = ScopeId> + use<'_, 'a> {
+        std::iter::successors(Some(start), move |&id| {
+            self.names.scopes[id].parent.filter(|_| outer)
+        })
     }
 
     /// Look up a variable, label or named scope directly inside `scope_id`.
-    pub(super) fn scope_member(&mut self, scope_id: ScopeId, name: &str) -> Option<Value> {
+    pub(super) fn scope_member(&mut self, scope_id: ScopeId, name: &Name) -> Option<Value> {
+        self.find_member(scope_id, name)?
+    }
+
+    /// Like `scope_member`, but tells a name that is missing (`None`) from one that must not be
+    /// used yet (`Some(None)`), which hides the same name in outer scopes.
+    fn find_member(&mut self, scope_id: ScopeId, name: &Name) -> Option<Option<Value>> {
         let scope = self.names.scopes.get(scope_id)?;
         let (value, forward, stable) = if let Some(var) = scope.vars.get(name) {
             (var.value.clone(), var.forward, var.pass_stable)
@@ -466,7 +483,7 @@ impl<'a> ExecCtx<'a> {
         {
             let later = symbol.defined_pass > 0 && symbol.defined_pass != self.pass.number;
             if self.strict_kickass && later && symbol.is_const {
-                return None;
+                return Some(None);
             }
             self.pass.forward_zp |= later && symbol.zero_page;
             (
@@ -485,62 +502,80 @@ impl<'a> ExecCtx<'a> {
             self.pass.dependencies.read(name, stable, forward);
         }
         self.pass.forward |= forward;
-        Some(value)
+        Some(Some(value))
     }
 
     pub(super) fn scope_ref(&self, id: ScopeId) -> Value {
         Value::ScopeRef(id.0, self.names.scopes[id].serial)
     }
 
-    pub(super) fn live_child(&self, scope_id: ScopeId, name: &str) -> Option<ScopeId> {
+    pub(super) fn live_child(&self, scope_id: ScopeId, name: &Name) -> Option<ScopeId> {
         let id = *self.names.scopes.get(scope_id)?.children.get(name)?;
         self.is_live(self.names.scopes.get(id)?.last_pass)
             .then_some(id)
     }
 
-    fn note_lookup(&mut self, name: &str, root_only: bool) {
+    fn note_lookup(&mut self, name: &Name, root_only: bool) {
         if root_only || self.pass.anon_scope_seq == 0 {
             return;
         }
         let next = self.names.next_serial;
-        if let Some(last) = self.pass.last_lookup.get_mut(name) {
-            *last = next;
-        } else {
-            self.pass.last_lookup.insert(name.to_owned(), next);
+        let index = name.index();
+        if index >= self.pass.last_lookup.len() {
+            self.pass.last_lookup.resize(index + 64, 0);
         }
+        self.pass.last_lookup[index] = next;
     }
 
-    pub(super) fn lookup_value(&mut self, name: &str, root_only: bool) -> Option<Value> {
+    pub(super) fn lookup_value(&mut self, name: &Name, root_only: bool) -> Option<Value> {
         self.note_lookup(name, root_only);
-        let owner = self.scope_chain(root_only).find(|&id| {
+        let mut next = Some(self.lookup_start(root_only));
+        while let Some(id) = next {
+            if let Some(found) = self.find_member(id, name) {
+                return found;
+            }
+            next = self.names.scopes[id].parent;
+        }
+        None
+    }
+
+    /// The nearest scope with a variable, constant or label `name`.
+    fn assignment_owner(&self, name: &Name, root: bool) -> Option<ScopeId> {
+        self.scope_chain(root).find(|&id| {
             let scope = &self.names.scopes[id];
             scope.vars.contains_key(name)
                 || scope
                     .symbols
                     .get(name)
                     .is_some_and(|s| self.is_live(s.defined_pass))
-                || self.live_child(id, name).is_some()
-        })?;
-        self.scope_member(owner, name)
+        })
+    }
+
+    /// Take `text` out of the variable `name` if only the two of them share it, so that an
+    /// assignment that is about to replace the variable can extend the text in place. Its size
+    /// counts towards the memory limit until the result is dropped, as if it were copied.
+    pub(super) fn take_text(&mut self, name: &Name, root: bool, text: &Value) -> Option<Footprint> {
+        let Value::String(text) = text else {
+            return None;
+        };
+        let owner = self.assignment_owner(name, root)?;
+        let var = self.names.scopes[owner].vars.get_mut(name)?;
+        if !matches!(&var.value, Value::String(own) if own.is_only_shared_with(text)) {
+            return None;
+        }
+        var.value = Value::Null;
+        Some(Footprint::new(text.len()))
     }
 
     /// The scope whose variable `name` an assignment would change.
     pub(super) fn assignable_scope(
         &mut self,
-        name: &str,
+        name: &Name,
         root: bool,
         span: &SourceSpan,
     ) -> Option<ScopeId> {
         self.note_lookup(name, root);
-        let owner = self.scope_chain(root).find(|&id| {
-            let scope = &self.names.scopes[id];
-            scope.vars.contains_key(name)
-                || scope
-                    .symbols
-                    .get(name)
-                    .is_some_and(|s| self.is_live(s.defined_pass))
-        });
-        match owner {
+        match self.assignment_owner(name, root) {
             Some(id) if self.names.scopes[id].vars.contains_key(name) => Some(id),
             Some(_) => {
                 self.error_code(
@@ -565,7 +600,7 @@ impl<'a> ExecCtx<'a> {
         &self,
         scope_id: ScopeId,
         kind: RoutineKind,
-        name: &str,
+        name: &Name,
         arity: Option<usize>,
     ) -> Option<Rc<Routine>> {
         self.names
@@ -583,7 +618,7 @@ impl<'a> ExecCtx<'a> {
     pub(super) fn lookup_routine(
         &self,
         kind: RoutineKind,
-        name: &str,
+        name: &Name,
         root_only: bool,
         arity: Option<usize>,
     ) -> Option<Rc<Routine>> {
@@ -591,7 +626,7 @@ impl<'a> ExecCtx<'a> {
             .find_map(|id| self.routine_in(id, kind, name, arity))
     }
 
-    pub(super) fn struct_in(&self, scope_id: ScopeId, name: &str) -> Option<Rc<Vec<String>>> {
+    pub(super) fn struct_in(&self, scope_id: ScopeId, name: &Name) -> Option<Rc<StructLayout>> {
         self.names
             .scopes
             .get(scope_id)?
@@ -600,7 +635,7 @@ impl<'a> ExecCtx<'a> {
             .structs
             .get(name)
             .filter(|s| self.is_live(s.defined_pass))
-            .map(|s| s.fields.clone())
+            .map(|s| s.layout.clone())
     }
 }
 
@@ -615,7 +650,7 @@ pub(super) fn build_symbol_tree(scopes: &Scopes, scope_id: ScopeId, pass: usize)
             .symbols
             .iter()
             .filter(|(_, s)| !s.is_const && s.defined_pass == pass)
-            .filter_map(|(name, s)| Some((name.clone(), s.value.as_i64()?)))
+            .filter_map(|(name, s)| Some((name.to_string(), s.value.as_i64()?)))
             .collect(),
         children: scope
             .children
@@ -623,7 +658,7 @@ pub(super) fn build_symbol_tree(scopes: &Scopes, scope_id: ScopeId, pass: usize)
             .filter(|(_, &id)| scopes[id].last_pass == pass)
             .map(|(name, &id)| {
                 let child = with_stack(|| build_symbol_tree(scopes, id, pass));
-                (name.clone(), child)
+                (name.to_string(), child)
             })
             .collect(),
     }

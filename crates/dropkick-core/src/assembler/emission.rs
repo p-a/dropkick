@@ -191,13 +191,14 @@ impl<'a> ExecCtx<'a> {
         }
         self.in_anon_scope(self.names.current_scope, true, |ctx| {
             let scope = ctx.names.current_scope;
+            let name = Name::new("i");
             let mut high = Vec::new();
             for i in 0..n {
                 if ctx.pass.aborted {
                     break;
                 }
                 let index = Variable::new(Value::int(i), false);
-                ctx.names.scopes[scope].vars.insert("i".to_string(), index);
+                ctx.names.scopes[scope].vars.insert(name.clone(), index);
                 for expr in values {
                     if ctx.pass.aborted {
                         break;

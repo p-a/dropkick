@@ -64,7 +64,7 @@ impl Value {
         match self {
             Self::List(list) => Some(Rc::as_ptr(list).cast()),
             Self::Hashtable(map) => Some(Rc::as_ptr(map).cast()),
-            Self::StructInstance { fields, .. } => Some(Rc::as_ptr(fields).cast()),
+            Self::StructInstance(fields) => Some(Rc::as_ptr(fields).cast()),
             _ => None,
         }
     }
@@ -161,24 +161,10 @@ impl Value {
                         _ => false,
                     }
             }
-            (
-                Self::StructInstance {
-                    name: n1,
-                    fields: f1,
-                },
-                Self::StructInstance {
-                    name: n2,
-                    fields: f2,
-                },
-            ) => {
-                n1 == n2
-                    && (Rc::ptr_eq(f1, f2) || {
-                        let (ga, gb) = (f1.fields(), f2.fields());
-                        ga.len() == gb.len()
-                            && ga.iter().all(|(k, v)| {
-                                gb.get(k).is_some_and(|ov| v.compare(ov, depth + 1, cmp))
-                            })
-                    })
+            (Self::StructInstance(f1), Self::StructInstance(f2)) => {
+                f1.name() == f2.name()
+                    && (Rc::ptr_eq(f1, f2)
+                        || f1.all_fields(f2, |v, ov| v.compare(ov, depth + 1, cmp)))
             }
             _ => false,
         }

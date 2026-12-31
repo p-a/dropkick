@@ -119,7 +119,7 @@ impl Value {
             Self::Binary(_) => out.push_str("Binary file"),
             Self::Picture(_) => out.push_str("Picture"),
             Self::ScopeRef(id, _) => out.push_str(&format!("<scope:{id}>")),
-            Self::StructInstance { name, .. } => out.push_str(&format!("{name}-struct")),
+            Self::StructInstance(data) => out.push_str(&format!("{}-struct", data.name())),
         }
         Ok(())
     }

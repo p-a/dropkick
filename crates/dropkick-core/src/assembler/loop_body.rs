@@ -4,7 +4,7 @@
 use super::*;
 
 struct Binding<'a> {
-    name: &'a str,
+    name: &'a Name,
     owner: Option<ScopeId>,
     writable: bool,
     written: bool,
