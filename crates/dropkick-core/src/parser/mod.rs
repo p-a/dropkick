@@ -2,6 +2,7 @@ use crate::ast::*;
 use crate::cpu::{force_mode, is_mnemonic};
 use crate::lexer::{Token, TokenKind};
 use crate::limits::{with_stack, MAX_EXPR_HEIGHT, MAX_PARSE_DEPTH};
+use crate::name::Name;
 use crate::span::{Diagnostic, SourceSpan};
 
 mod checks;

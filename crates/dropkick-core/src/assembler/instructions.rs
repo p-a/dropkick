@@ -20,8 +20,8 @@ impl<'a> ExecCtx<'a> {
 
     pub(super) fn exec_instruction(
         &mut self,
-        label: Option<&(String, bool)>,
-        arg_label: Option<&(String, bool)>,
+        label: Option<&(Name, bool)>,
+        arg_label: Option<&(Name, bool)>,
         mnemonic: &str,
         force: Option<ForceMode>,
         args: &[CmdArgAst],

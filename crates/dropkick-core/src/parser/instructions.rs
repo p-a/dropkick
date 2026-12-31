@@ -3,7 +3,7 @@ use super::*;
 impl Parser {
     pub(super) fn parse_colon_call(
         &mut self,
-        label: Option<(String, bool)>,
+        label: Option<(Name, bool)>,
         span: SourceSpan,
     ) -> Option<Stmt> {
         self.pos += 1; // consume `:`
@@ -15,7 +15,7 @@ impl Parser {
 
     pub(super) fn parse_macro_call(
         &mut self,
-        label: Option<(String, bool)>,
+        label: Option<(Name, bool)>,
         span: SourceSpan,
     ) -> Option<Stmt> {
         let name = self.parse_qualified_name()?;
@@ -30,7 +30,7 @@ impl Parser {
     /// belongs to the first argument. If that does not parse, `name (a, b)` is a macro call.
     fn parse_command(
         &mut self,
-        label: Option<(String, bool)>,
+        label: Option<(Name, bool)>,
         force_pseudo: bool,
         span: SourceSpan,
     ) -> Option<Stmt> {
@@ -69,7 +69,7 @@ impl Parser {
 
     pub(super) fn parse_instruction_stmt(
         &mut self,
-        label: Option<(String, bool)>,
+        label: Option<(Name, bool)>,
         span: SourceSpan,
     ) -> Option<Stmt> {
         if matches!(&self.peek().kind, TokenKind::Ident(s) if !is_mnemonic(s))
@@ -97,13 +97,13 @@ impl Parser {
                 if let TokenKind::Ident(lname) = self.peek_at(1).kind.clone() {
                     if matches!(self.peek_at(2).kind, TokenKind::Colon) {
                         self.pos += 3;
-                        arg_label = Some((lname, true));
+                        arg_label = Some((lname.into(), true));
                     }
                 }
             } else if let TokenKind::Ident(lname) = self.peek().kind.clone() {
                 if matches!(self.peek_at(1).kind, TokenKind::Colon) {
                     self.pos += 2;
-                    arg_label = Some((lname, false));
+                    arg_label = Some((lname.into(), false));
                 }
             }
         }

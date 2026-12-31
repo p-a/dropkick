@@ -136,7 +136,7 @@ impl Parser {
         };
         Some(Stmt {
             kind: StmtKind::Segment {
-                name: seg,
+                name: seg.to_string(),
                 params,
                 block_name,
             },
@@ -148,7 +148,10 @@ impl Parser {
         let seg = self.expect_ident().ok()?;
         let params = self.parse_bracket_params(&span)?;
         Some(Stmt {
-            kind: StmtKind::SegmentDef { name: seg, params },
+            kind: StmtKind::SegmentDef {
+                name: seg.to_string(),
+                params,
+            },
             span,
         })
     }

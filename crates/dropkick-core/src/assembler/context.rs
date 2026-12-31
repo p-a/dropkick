@@ -6,7 +6,7 @@ use super::*;
 
 pub(super) struct ContainerCheck {
     pub(super) scope: ScopeId,
-    pub(super) name: String,
+    pub(super) name: Name,
     pub(super) old: Value,
     pub(super) span: SourceSpan,
 }
@@ -70,8 +70,8 @@ pub(super) struct PassState {
     /// Deterministic counter for anonymous scopes within a pass
     pub(super) anon_scope_seq: usize,
     /// Allocation watermark at the last unqualified lookup, including misses.
-    /// One entry per spelling, independent of the number of loop iterations.
-    pub(super) last_lookup: HashMap<String, u64>,
+    /// Indexed by name, so its size is independent of the number of loop iterations.
+    pub(super) last_lookup: Vec<u64>,
     pub(super) multilabels: Vec<MultiLabelEntry>,
     pub(super) return_value: Option<Value>,
     pub(super) aborted: bool,
@@ -124,10 +124,10 @@ pub(super) struct ScopeState {
     /// First scope that is discarded when the current function call or assert block ends
     pub(super) transient_base: Option<usize>,
     /// Named scopes that a function call attached to longer-lived scopes
-    pub(super) transient_links: Vec<(ScopeId, String)>,
+    pub(super) transient_links: Vec<(ScopeId, Name)>,
     /// Built-ins that the program has redefined, with their name.
-    pub(super) shadowed_symbols: Vec<(String, Value)>,
-    pub(super) shadowed_routines: Vec<(RoutineKind, String, Rc<Routine>)>,
+    pub(super) shadowed_symbols: Vec<(Name, Value)>,
+    pub(super) shadowed_routines: Vec<(RoutineKind, Name, Rc<Routine>)>,
     pub(super) next_serial: u64,
 }
 

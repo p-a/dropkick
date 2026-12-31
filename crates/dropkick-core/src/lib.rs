@@ -6,6 +6,7 @@ pub mod cpu;
 pub mod encoding;
 pub mod lexer;
 pub mod limits;
+pub mod name;
 pub mod output;
 pub mod parser;
 pub mod picture;

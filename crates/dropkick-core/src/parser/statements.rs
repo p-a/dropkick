@@ -158,7 +158,7 @@ impl Parser {
             if let TokenKind::Ident(name) = self.peek_at(1).kind.clone() {
                 if matches!(self.peek_at(2).kind, TokenKind::Colon) {
                     self.pos += 3;
-                    return self.parse_after_label(name, true, span);
+                    return self.parse_after_label(name.into(), true, span);
                 }
             }
         }
@@ -166,7 +166,7 @@ impl Parser {
         if let TokenKind::Ident(name) = self.peek().kind.clone() {
             if matches!(self.peek_at(1).kind, TokenKind::Colon) {
                 self.pos += 2;
-                return self.parse_after_label(name, false, span);
+                return self.parse_after_label(name.into(), false, span);
             }
 
             // Macro call: `Name(...)` or `Ns.Name(...)`
@@ -186,7 +186,7 @@ impl Parser {
         None
     }
 
-    fn parse_after_label(&mut self, name: String, root: bool, span: SourceSpan) -> Option<Stmt> {
+    fn parse_after_label(&mut self, name: Name, root: bool, span: SourceSpan) -> Option<Stmt> {
         // Check same-line or next-line scope block / macro call / forced pseudocommand (`foo:\n{ ... }`, `foo:\n:m()`)
         let save = self.pos;
         let had_newline = matches!(self.peek().kind, TokenKind::Newline);

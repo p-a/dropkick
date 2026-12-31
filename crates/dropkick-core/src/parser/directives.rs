@@ -142,7 +142,7 @@ impl Parser {
                         span: span.clone(),
                     }
                 };
-                params.push((k, v));
+                params.push((k.to_string(), v));
                 self.skip_newlines();
                 if matches!(self.peek().kind, TokenKind::Comma) {
                     self.pos += 1;
@@ -155,7 +155,7 @@ impl Parser {
         Some(params)
     }
 
-    pub(super) fn parse_opt_root_ident(&mut self) -> Option<(String, bool)> {
+    pub(super) fn parse_opt_root_ident(&mut self) -> Option<(Name, bool)> {
         let root = if matches!(self.peek().kind, TokenKind::At) {
             self.pos += 1;
             true
@@ -166,7 +166,7 @@ impl Parser {
         Some((name, root))
     }
 
-    pub(super) fn parse_param_list(&mut self) -> Option<Vec<String>> {
+    pub(super) fn parse_param_list(&mut self) -> Option<Vec<Name>> {
         self.expect(&TokenKind::LParen).ok()?;
         let mut params = Vec::new();
         self.skip_newlines();

@@ -61,10 +61,10 @@ impl Parser {
         }
     }
 
-    pub(super) fn expect_ident(&mut self) -> Result<String, ()> {
+    pub(super) fn expect_ident(&mut self) -> Result<Name, ()> {
         match &self.peek().kind {
             TokenKind::Ident(s) => {
-                let s = s.clone();
+                let s = Name::new(s);
                 self.pos += 1;
                 Ok(s)
             }

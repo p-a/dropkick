@@ -30,7 +30,7 @@ impl<'a> ExecCtx<'a> {
 
     fn check_args(
         &mut self,
-        what: &str,
+        what: std::fmt::Arguments<'_>,
         spec: ArgumentSpec,
         args: &mut [Value],
         span: &SourceSpan,
@@ -104,7 +104,7 @@ impl<'a> ExecCtx<'a> {
             );
         };
         if !self.check_args(
-            &format!("Method '{method}'"),
+            format_args!("Method '{method}'"),
             spec,
             &mut args,
             span,
@@ -115,9 +115,7 @@ impl<'a> ExecCtx<'a> {
         match call {
             Method::Vector(v, op) => self.vector_method(v, op, &args, span),
             Method::Matrix(m, op) => self.matrix_method(m, op, &args, span),
-            Method::Struct(name, fields, op) => {
-                self.call_struct_method(name, fields, op, args, span)
-            }
+            Method::Struct(fields, op) => self.call_struct_method(fields, op, args, span),
             Method::List(list, op) => self.call_list_method(list, op, args, span),
             Method::Map(map, op) => self.call_hashtable_method(map, op, args, span),
             Method::String(s, op) => self.call_string_method(&s, op, &args, span),
@@ -193,7 +191,13 @@ impl<'a> ExecCtx<'a> {
         if args.iter().any(|a| a.is_unresolved()) {
             return Value::Unresolved;
         }
-        if !self.check_args(&format!("Function '{name}'"), spec, &mut args, span, None) {
+        if !self.check_args(
+            format_args!("Function '{name}'"),
+            spec,
+            &mut args,
+            span,
+            None,
+        ) {
             return Value::Unresolved;
         }
         let int = |i: usize| args.get(i).and_then(|v| v.as_i64()).unwrap_or(0);
@@ -273,7 +277,7 @@ impl<'a> ExecCtx<'a> {
 }
 
 pub(super) fn builtin_arity(name: &str, count: usize) -> Option<bool> {
-    builtin(name).map(|(_, spec)| spec.check_count(name, count).is_ok())
+    builtin(name).map(|(_, spec)| spec.check_count(format_args!("{name}"), count).is_ok())
 }
 
 pub(super) fn is_builtin(name: &str) -> bool {
@@ -283,7 +287,7 @@ pub(super) fn is_builtin(name: &str) -> bool {
 pub(super) fn populate_builtin_constants(root: &mut Scope) {
     let mut define = |name: &str, value: Value| {
         root.symbols
-            .insert(name.to_string(), Symbol::built_in(value));
+            .insert(Name::new(name), Symbol::built_in(value));
     };
 
     define("null", Value::Null);

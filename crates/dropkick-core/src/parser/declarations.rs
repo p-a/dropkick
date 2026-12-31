@@ -1,4 +1,5 @@
 use super::*;
+use crate::value::StructLayout;
 
 impl Parser {
     pub(super) fn parse_label(&mut self, _directive: SourceSpan) -> Option<Stmt> {
@@ -169,7 +170,7 @@ impl Parser {
         Some(Stmt {
             kind: StmtKind::StructDef {
                 name: sname,
-                fields: fields.into(),
+                layout: StructLayout::new(fields),
             },
             span,
         })

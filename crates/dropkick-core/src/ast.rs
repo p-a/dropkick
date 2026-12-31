@@ -1,7 +1,9 @@
 use std::rc::Rc;
 
 use crate::cpu::ForceMode;
+use crate::name::Name;
 use crate::span::SourceSpan;
+use crate::value::StructLayout;
 
 #[derive(Debug, Clone)]
 pub struct Stmt {
@@ -13,7 +15,7 @@ pub struct Stmt {
 pub enum StmtKind {
     /// Label definition `name:` or `@name:`
     Label {
-        name: String,
+        name: Name,
         root: bool,
     },
     /// Multi-label definition `!name:` or `!:`
@@ -22,7 +24,7 @@ pub enum StmtKind {
     },
     /// Scope block `{ ... }` (optionally attached to a preceding label)
     ScopeBlock {
-        label: Option<(String, bool)>,
+        label: Option<(Name, bool)>,
         body: Vec<Stmt>,
     },
     /// File boundary from preprocessor `#import`
@@ -43,16 +45,16 @@ pub enum StmtKind {
     },
     /// 6502 instruction or pseudocommand call (with optional attached label and inline operand label)
     Instruction {
-        label: Option<(String, bool)>,
-        arg_label: Option<(String, bool)>,
-        mnemonic: String,
+        label: Option<(Name, bool)>,
+        arg_label: Option<(Name, bool)>,
+        mnemonic: Name,
         force: Option<ForceMode>,
         force_pseudo: bool,
         args: Vec<CmdArgAst>,
     },
     /// Macro invocation `[label:] [:] Name(args...)`
     MacroCall {
-        label: Option<(String, bool)>,
+        label: Option<(Name, bool)>,
         name: Expr,
         args: Vec<Expr>,
     },
@@ -74,20 +76,20 @@ pub enum StmtKind {
     },
     /// `.label [@]name = expr [{ body }]`
     LabelAssign {
-        name: String,
+        name: Name,
         root: bool,
         value: Expr,
         body: Option<Vec<Stmt>>,
     },
     /// `.const [@]name = expr`
     ConstDecl {
-        name: String,
+        name: Name,
         root: bool,
         value: Expr,
     },
     /// `.var [@]name [= expr]`
     VarDecl {
-        name: String,
+        name: Name,
         root: bool,
         value: Option<Expr>,
     },
@@ -115,9 +117,9 @@ pub enum StmtKind {
     },
     /// `.function [@]name(params...) { body }`
     FunctionDef {
-        name: String,
+        name: Name,
         root: bool,
-        params: Rc<Vec<String>>,
+        params: Rc<Vec<Name>>,
         body: Rc<Vec<Stmt>>,
     },
     /// `.return [expr]`
@@ -126,26 +128,26 @@ pub enum StmtKind {
     },
     /// `.macro [@]name(params...) { body }`
     MacroDef {
-        name: String,
+        name: Name,
         root: bool,
-        params: Rc<Vec<String>>,
+        params: Rc<Vec<Name>>,
         body: Rc<Vec<Stmt>>,
     },
     /// `.pseudocommand [@]name [p1 [: p2 ...]] { body }`
     PseudoCmdDef {
-        name: String,
+        name: Name,
         root: bool,
-        params: Rc<Vec<String>>,
+        params: Rc<Vec<Name>>,
         body: Rc<Vec<Stmt>>,
     },
     /// `.namespace name { body }`
     Namespace {
-        name: String,
+        name: Name,
         body: Vec<Stmt>,
     },
     /// `.filenamespace name`
     FileNamespace {
-        name: String,
+        name: Name,
     },
     /// `.import binary|c64|text "file" [, start [, length]]`
     ImportData {
@@ -181,12 +183,12 @@ pub enum StmtKind {
     },
     /// `.struct Name { field1, field2, ... }`
     StructDef {
-        name: String,
-        fields: Rc<Vec<String>>,
+        name: Name,
+        layout: Rc<StructLayout>,
     },
     /// `.enum { A=0, B, ... }`
     EnumDef {
-        entries: Vec<(String, Option<Expr>)>,
+        entries: Vec<(Name, Option<Expr>)>,
     },
     /// `.print expr` / `.printnow expr`
     Print {
@@ -232,7 +234,7 @@ pub enum StmtKind {
         rows: Vec<Vec<(String, Expr)>>,
     },
     Define {
-        names: Vec<String>,
+        names: Vec<Name>,
         body: Vec<Stmt>,
     },
     MemBlock(Expr),
@@ -286,7 +288,7 @@ pub enum ImportDataKind {
 
 #[derive(Debug, Clone)]
 pub enum ForInit {
-    VarDecl(String, Expr),
+    VarDecl(Name, Expr),
     Expr(Expr),
 }
 
@@ -322,7 +324,7 @@ pub enum ExprKind {
     Pc,
     /// Identifier (possibly rooted with `@`)
     Ident {
-        name: String,
+        name: Name,
         root: bool,
     },
     /// Multi-label reference `!name+`, `!name-`, `!++`, `!--`
@@ -362,7 +364,7 @@ pub enum ExprKind {
     },
     Member {
         object: Box<Expr>,
-        field: String,
+        field: Name,
     },
 }
 

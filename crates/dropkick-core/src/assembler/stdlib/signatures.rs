@@ -46,7 +46,11 @@ impl ArgumentSpec {
         }
     }
 
-    pub(super) fn check_count(&self, what: &str, count: usize) -> Result<(), String> {
+    pub(super) fn check_count(
+        &self,
+        what: std::fmt::Arguments<'_>,
+        count: usize,
+    ) -> Result<(), String> {
         let min = self.required.len();
         let expected = match self.tail {
             Tail::None if count == min => return Ok(()),
@@ -69,7 +73,11 @@ impl ArgumentSpec {
 
     /// Called after checking arity and receiver locks. Preserve forward markers
     /// on unconstrained arguments, including keys and stored list elements.
-    pub(super) fn prepare(&self, what: &str, args: &mut [Value]) -> Result<(), String> {
+    pub(super) fn prepare(
+        &self,
+        what: std::fmt::Arguments<'_>,
+        args: &mut [Value],
+    ) -> Result<(), String> {
         for (index, arg) in args.iter_mut().enumerate() {
             let kind = self
                 .required
@@ -281,7 +289,7 @@ pub(super) fn builtin(name: &str) -> Option<(Builtin, ArgumentSpec)> {
 pub(super) enum Method<'a> {
     Vector([f64; 3], VectorMethod),
     Matrix(Rc<std::cell::Cell<[[f64; 4]; 4]>>, MatrixMethod),
-    Struct(String, Rc<StructData>, StructMethod),
+    Struct(Rc<StructData>, StructMethod),
     List(Rc<ListData>, ListMethod),
     Map(Rc<HashData>, MapMethod),
     String(crate::value::Text, StringMethod),
@@ -319,8 +327,8 @@ pub(super) fn resolve_method(obj: Value, name: &str) -> Option<(Method<'_>, Argu
     match obj {
         Value::Vector(v) => VectorMethod::resolve(name).map(|(op, s)| (Method::Vector(v, op), s)),
         Value::Matrix(m) => MatrixMethod::resolve(name).map(|(op, s)| (Method::Matrix(m, op), s)),
-        Value::StructInstance { name: kind, fields } => {
-            StructMethod::resolve(name).map(|(op, s)| (Method::Struct(kind, fields, op), s))
+        Value::StructInstance(fields) => {
+            StructMethod::resolve(name).map(|(op, s)| (Method::Struct(fields, op), s))
         }
         Value::OutputFile(obj) => {
             FileMethod::resolve(name).map(|(op, s)| (Method::File(obj, op), s))

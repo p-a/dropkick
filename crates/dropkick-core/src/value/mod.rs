@@ -6,8 +6,9 @@ mod java_map;
 mod memory;
 
 pub(crate) use comparison::Change;
-pub use containers::{ContainerTracker, HashData, ListData, StructData};
+pub use containers::{ContainerTracker, HashData, ListData, StructData, StructLayout};
 pub use java_map::JavaMap;
+pub(crate) use memory::Footprint;
 pub use memory::{live_value_bytes, Text};
 
 use crate::binary::BinaryData;
@@ -39,10 +40,7 @@ pub enum Value {
     Picture(Rc<PictureData>),
     /// Index of a scope and its serial number: the index is reused once a scope is gone.
     ScopeRef(usize, u64),
-    StructInstance {
-        name: String,
-        fields: Rc<StructData>,
-    },
+    StructInstance(Rc<StructData>),
     /// Container element that depends on a forward reference. Only stored inside
     /// lists, hashtables and structs; reading the element unwraps it.
     Forward(Box<Value>),
@@ -50,6 +48,9 @@ pub enum Value {
     /// Sentinel during early passes when an expression depends on a forward label.
     Unresolved,
 }
+
+// Lists store values directly, so this size decides how many fit in memory
+const _: () = assert!(std::mem::size_of::<Value>() <= 32);
 
 /// Shared depth bound for printing and script equality.
 const MAX_WALK_DEPTH: usize = 16;
@@ -85,7 +86,7 @@ impl Value {
     pub fn is_container(&self) -> bool {
         matches!(
             self,
-            Self::List(_) | Self::Hashtable(_) | Self::StructInstance { .. }
+            Self::List(_) | Self::Hashtable(_) | Self::StructInstance(_)
         )
     }
 
@@ -133,7 +134,7 @@ impl Value {
             Self::Binary(_) => "binary file",
             Self::Picture(_) => "picture",
             Self::ScopeRef(..) => "scope",
-            Self::StructInstance { .. } => "struct",
+            Self::StructInstance(_) => "struct",
             Self::Forward(v) => v.type_name(),
             Self::Null => "null",
             Self::Unresolved => "unresolved",

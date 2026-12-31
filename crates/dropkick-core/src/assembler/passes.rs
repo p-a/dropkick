@@ -25,7 +25,7 @@ impl<'a> ExecCtx<'a> {
         }
         self.containers.track_hash(&vars);
         self.names.scopes[ScopeId::ROOT].symbols.insert(
-            "cmdLineVars".into(),
+            Name::new("cmdLineVars"),
             Symbol::built_in(Value::Hashtable(vars)),
         );
         self.memory.begin_pass();

@@ -13,10 +13,10 @@ pub fn live_value_bytes() -> usize {
 
 /// Approximate memory held by one value; given back when the value is dropped.
 #[derive(Debug, Default)]
-pub(super) struct Footprint(Cell<usize>);
+pub(crate) struct Footprint(Cell<usize>);
 
 impl Footprint {
-    pub(super) fn new(bytes: usize) -> Self {
+    pub(crate) fn new(bytes: usize) -> Self {
         let footprint = Self::default();
         footprint.grow(bytes);
         footprint
@@ -70,6 +70,11 @@ impl Text {
                 }))
             }
         }
+    }
+    /// Whether these two are the only ones that hold this text. Text with raw units is always
+    /// rebuilt, so it does not count.
+    pub(crate) fn is_only_shared_with(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0) && Rc::strong_count(&self.0) == 2 && !self.has_raw_units()
     }
     pub(crate) fn has_raw_units(&self) -> bool {
         self.0.raw.is_some()

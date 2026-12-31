@@ -17,13 +17,13 @@ impl<'a> ExecCtx<'a> {
                     body: None,
                     ..
                 }
-                | StmtKind::Label { name, root } => Some((name.as_str(), *root)),
+                | StmtKind::Label { name, root } => Some((name, *root)),
                 _ => None,
             };
         }
     }
 
-    fn exec_stmt(&mut self, stmt: &Stmt, previous: Option<(&str, bool)>) {
+    fn exec_stmt(&mut self, stmt: &Stmt, previous: Option<(&Name, bool)>) {
         let outer = self.lines.enter_statement(stmt.span.clone());
         // Function statements contribute to the calling expression. Macro
         // arguments are evaluated independently and forwarded to the body.
@@ -44,7 +44,7 @@ impl<'a> ExecCtx<'a> {
         self.lines.leave_statement(outer);
     }
 
-    fn exec_statement_body(&mut self, stmt: &Stmt, previous: Option<(&str, bool)>) {
+    fn exec_statement_body(&mut self, stmt: &Stmt, previous: Option<(&Name, bool)>) {
         self.check_memory();
         if self.pass.eval_depth >= MAX_EVAL_DEPTH {
             self.fatal("Statements and expressions are nested too deeply");
@@ -55,7 +55,7 @@ impl<'a> ExecCtx<'a> {
         self.pass.eval_depth -= 1;
     }
 
-    fn exec_stmt_kind(&mut self, stmt: &Stmt, previous: Option<(&str, bool)>) {
+    fn exec_stmt_kind(&mut self, stmt: &Stmt, previous: Option<(&Name, bool)>) {
         let span = &stmt.span;
         match &stmt.kind {
             StmtKind::Label { name, root } => self.define_label((name, *root), span),
@@ -438,7 +438,7 @@ impl<'a> ExecCtx<'a> {
                     span: span.clone(),
                 });
             }
-            StmtKind::StructDef { name, fields } => self.define_struct(name, fields, span),
+            StmtKind::StructDef { name, layout } => self.define_struct(name, layout, span),
             StmtKind::EnumDef { entries } => self.exec_enum(entries, span),
             StmtKind::Print { expr, now } => self.exec_print(expr, *now),
             StmtKind::Error { expr } => {
@@ -549,7 +549,7 @@ impl<'a> ExecCtx<'a> {
         self.lines.iteration = outer_iteration;
     }
 
-    fn exec_enum(&mut self, entries: &[(String, Option<Expr>)], span: &SourceSpan) {
+    fn exec_enum(&mut self, entries: &[(Name, Option<Expr>)], span: &SourceSpan) {
         let mut next = (Some(0i64), false);
         for (name, expr) in entries {
             if let Some(e) = expr {
