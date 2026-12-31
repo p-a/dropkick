@@ -9,7 +9,8 @@ impl<'a> ExecCtx<'a> {
         msg: impl Into<String>,
         span: &SourceSpan,
     ) {
-        if self.pass.phase == Phase::Emit {
+        self.reject_trial();
+        if self.is_recording() {
             self.record(Diagnostic::error(msg, span.clone()).with_code(code));
         }
     }
@@ -92,8 +93,22 @@ impl<'a> ExecCtx<'a> {
         self.check_memory();
     }
 
+    /// Count memory that only this trial's record needs.
+    pub(super) fn charge_trial(&mut self, bytes: usize) {
+        if !self.pass.trial_failed {
+            self.budget.charge_trial(bytes);
+            self.check_memory();
+        }
+    }
+
     pub(super) fn check_memory(&mut self) {
         if self.budget.exceeds_memory_limit() {
+            if self.budget.has_trial() {
+                // Without the record the program may fit, as in any other early pass
+                self.pass.trial_failed = true;
+                self.discard_trial_logs();
+                return self.check_memory();
+            }
             self.fatal(format!(
                 "Program uses more than {} MiB of memory",
                 MAX_MEMORY / (1024 * 1024)

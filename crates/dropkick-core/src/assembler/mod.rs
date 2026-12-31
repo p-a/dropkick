@@ -159,6 +159,9 @@ enum Phase {
     #[default]
     Bootstrap,
     Resolve,
+    /// Runs like `Resolve`, and also records what `Emit` would. If the program has settled
+    /// and nothing failed, the record is the result. Otherwise it is thrown away.
+    Trial,
     Emit,
 }
 
@@ -601,18 +604,10 @@ pub fn assemble_with_listing(
     // Execute auto-included definitions once into root scope
     ctx.exec_stmts(&auto_stmts);
 
-    // Repeat until a pass gives the same symbols as the one before it
-    for _ in 0..max_passes {
-        ctx.run_pass(&user_stmts, Phase::Resolve);
-        if ctx.budget.fatal || !ctx.pass.convergence.changed {
-            break;
-        }
-    }
-
+    // These record more than a trial can take back
+    let can_try = !options.strict_kickass && !options.debug_dump && listing.is_none();
     let mut outputs = Outputs::default();
-    if !ctx.budget.fatal {
-        // Final output pass (emits diagnostics, .print, .assert, .asserterror)
-        ctx.run_pass(&user_stmts, Phase::Emit);
+    if ctx.run_passes(&user_stmts, max_passes, can_try) {
         ctx.finish_reports();
         ctx.lines.stmt_span = SourceSpan::new(entry_file, 1, 1);
         if ctx.messages.errors.is_empty() {

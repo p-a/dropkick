@@ -48,7 +48,7 @@ pub struct MemoryBlock {
     pub is_virtual: bool,
     /// Statement that started the block.
     pub span: SourceSpan,
-    /// The source lines of the bytes. Only filled in the final pass.
+    /// The source lines of the bytes. Only filled in passes that record output.
     pub(crate) lines: Vec<BlockLine>,
 }
 

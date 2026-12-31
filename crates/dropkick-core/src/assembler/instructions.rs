@@ -179,7 +179,7 @@ impl<'a> ExecCtx<'a> {
                         AddrMode::ZeroPage | AddrMode::ZeroPageX | AddrMode::ZeroPageY
                     );
                 if (mode == AddrMode::IndirectY || implicit_zp)
-                    && self.pass.phase == Phase::Emit
+                    && self.is_recording()
                     && !self.pass.expects_error
                     && self.messages.warnings.len() < MAX_DIAGNOSTICS
                     && num.is_some_and(|n| n > 0xff)

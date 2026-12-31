@@ -56,6 +56,17 @@ impl Value {
         self.change_from(other) == Change::Unchanged
     }
 
+    /// Whether no script can tell this value from another one that `change_from` calls
+    /// unchanged. Containers can be modified, and differ in key order or locking. Zero and
+    /// NaN have a sign.
+    pub(crate) fn equal_is_same(&self) -> bool {
+        match self {
+            Self::Number(n) => *n != 0.0 && !n.is_nan(),
+            Self::Character { .. } | Self::Bool(_) | Self::String(_) | Self::Null => true,
+            _ => false,
+        }
+    }
+
     pub(crate) fn change_from(&self, other: &Value) -> Change {
         Comparison::new(true).result(self, other)
     }

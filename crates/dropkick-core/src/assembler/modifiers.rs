@@ -106,6 +106,8 @@ impl<'a> ExecCtx<'a> {
             match self.plugins.register_plugin(&plugin_spec, self.vfs) {
                 Ok(()) => {
                     self.modifiers.registered.insert(plugin_spec);
+                    // The next pass can use it from the start
+                    self.reject_trial();
                 }
                 Err(e) => self.error_code(DiagnosticCode::PluginLoad, e, span),
             }

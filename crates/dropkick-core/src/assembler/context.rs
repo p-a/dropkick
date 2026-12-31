@@ -59,6 +59,10 @@ pub(super) struct PassState {
     pub(super) cpu: Cpu,
     pub(super) number: usize,
     pub(super) phase: Phase,
+    /// Something in this trial must be reported by a real final pass.
+    pub(super) trial_failed: bool,
+    /// Fingerprint of the scopes entered and the names defined so far, in order.
+    pub(super) path: u64,
     pub(super) convergence: Convergence,
     /// Set when the expression being evaluated used a symbol not yet defined in this pass.
     pub(super) forward: bool,
@@ -83,10 +87,31 @@ pub(super) struct PassState {
     pub(super) expects_error: bool,
 }
 
+impl PassState {
+    /// Add a definition or a new scope to the fingerprint of this pass.
+    pub(super) fn note_path(&mut self, name: Option<&Name>, span: &SourceSpan) {
+        [
+            self.anon_scope_seq,
+            name.map_or(0, |n| n.index() + 1),
+            span.line,
+            span.col,
+            span.file.as_ptr() as usize,
+        ]
+        .iter()
+        .for_each(|&part| {
+            self.path =
+                (self.path.rotate_left(5) ^ part as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        });
+    }
+}
+
 #[derive(Default)]
 pub(super) struct PassHistory {
     pub(super) embedded: Vec<Vec<u8>>,
     pub(super) defined_count: usize,
+    pub(super) path: u64,
+    pub(super) anon_scope_seq: usize,
+    pub(super) scope_count: usize,
     /// Multi-labels recorded in the previous pass.
     pub(super) multilabels: Vec<MultiLabelEntry>,
     /// Where each segment ended in the previous pass, for `startAfter`.
@@ -338,6 +363,15 @@ impl LineTracking {
                 column: col,
             });
         }
+    }
+
+    /// Forget the lines and calls of a trial.
+    pub(super) fn discard(&mut self) {
+        self.count = 0;
+        self.calls.clear();
+        self.files.clear();
+        self.file_index.clear();
+        self.last_emit = None;
     }
 
     /// Index of a file name in `line_files`.
