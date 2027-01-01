@@ -77,12 +77,15 @@ After a few iterations, `exec_loop` asks `numeric_loop.rs` for a plan. If the
 loop only calculates with numbers and booleans, the plan runs it on registers
 instead of evaluating its statements. Variables are loaded before and stored
 after the run. Lists are changed right away, with an undo log for the
-iteration. A plan never reports errors. When an operation fails, a variable is
-not a number any more or a limit is reached, it restores the start of that
-iteration and `exec_loop` runs it normally. New operations must therefore give
-the same result as the evaluator; share the code, as `number_op` and
-`pure_math` do. A plan still counts iterations and anonymous scopes, because
-limits and the scopes of later labels depend on them.
+iteration. A call of a function that only does the same and always returns a
+value becomes part of the plan, with its names looked up where it is defined.
+Such a function can change lists and its own variables, but no others. A plan
+never reports errors. When an operation fails, a variable is not a number any
+more or a limit is reached, it restores the start of that iteration and
+`exec_loop` runs it normally. New operations must therefore give the same
+result as the evaluator; share the code, as `number_op` and `pure_math` do. A
+plan still counts iterations, calls and anonymous scopes, because limits and
+the scopes of later labels depend on them.
 
 ## State ownership
 

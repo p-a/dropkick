@@ -4484,3 +4484,45 @@ b: jmp b
 .for (var i=0;i<9;i++) { .if (flags.get(i)) .eval c=c+i+1 }
 .byte total(List().add(1,2,3,4,5,6,7)), total(List().add(1,2,3,4,5,99,7))&255, c
 --> prg: 00101cff0c
+
+=== function_loop_names_and_returns
+*=$1000
+.var x=5
+.function f(a) { .return a+x }
+.function g(x) { .return f(x)*2 }
+.function h(a, b) {
+  .var t=a*b
+  .if (t>20) {
+    .eval t=t-20
+    .return f(t)
+  } else .if (a==2) .return 1
+  .eval b=b+t
+  .return b
+}
+.var s=0
+.var n=0
+.for (var i=0;i<9;i++) {
+  .var x=100
+  .eval s=f(i)+x
+  .eval n=n+h(i,4)+(i>5 ? g(i) : 0)
+}
+.byte s, n
+.for (var i=0;f(i)<14;i++) .eval x=x+(i==8 ? 1 : 0)
+.byte x
+--> prg: 001071b806
+
+=== function_loop_side_effects_and_overloads
+*=$1000
+.var x=1
+.function next(v) { .eval x=x+v
+  .return x }
+.function f(a) { .return a }
+.function f(a, b) { .return a-b }
+.function sum(l, n) { .return l.get(n)+l.size() }
+.var s=0
+.for (var i=0;i<8;i++) .eval s=s+x+next(i)+x
+.var d=0
+.var l=List().add(1,2,3,4,5,6,7,8)
+.for (var i=0;i<8;i++) .eval d=d+f(i)*f(9,i)+sum(l,i)
+.byte s&255, d&255
+--> prg: 0010f8d4

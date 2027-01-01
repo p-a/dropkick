@@ -1,8 +1,9 @@
 //! Run loops that only calculate with numbers as a list of simple operations on registers.
 //! Such a loop can read and assign variables, use `.if` and `.return`, call the functions of
-//! the math library, and read, set and add numbers in lists. Everything else, such as errors, a
-//! forward reference or a limit that is reached, is left to `exec_loop`, which then runs that
-//! iteration from its start.
+//! the math library, and read, set and add numbers in lists. The body of a function that only
+//! does the same becomes a part of the plan. Everything else, such as errors, a forward reference
+//! or a limit that is reached, is left to `exec_loop`, which then runs that iteration from its
+//! start.
 use super::stdlib::{pure_math, MathFunction};
 use super::*;
 use crate::value::ListData;
@@ -13,6 +14,10 @@ const MAX_STATEMENTS: usize = 64;
 const MAX_OPS: usize = 512;
 /// Nested `.if` bodies, and operators in one expression.
 const MAX_DEPTH: usize = 16;
+/// Functions that call each other.
+const MAX_CALLS: usize = 4;
+/// Names in a plan, which are searched one by one.
+const MAX_BINDINGS: usize = 256;
 
 /// `a op b` for two numbers. Comparisons give 0 or 1. The caller checks for modulo by zero.
 #[inline(always)]
@@ -71,6 +76,19 @@ fn is_assignment(expr: &Expr) -> bool {
         ExprKind::IncDec { .. } => true,
         _ => false,
     }
+}
+
+/// Whether the last statement is a `.return`, in both branches if it is an `.if`.
+fn always_returns(body: &[Stmt]) -> bool {
+    body.last().is_some_and(|stmt| match &stmt.kind {
+        StmtKind::Return { .. } => true,
+        StmtKind::If {
+            then_body,
+            else_body: Some(else_body),
+            ..
+        } => always_returns(then_body) && always_returns(else_body),
+        _ => false,
+    })
 }
 
 /// `list.add(...)` or `list.set(index, value)`.
@@ -155,8 +173,8 @@ struct Operand {
     kind: Kind,
 }
 
-struct Binding<'a> {
-    name: &'a Name,
+struct Binding {
+    name: Name,
     operand: Operand,
     /// The scope of a variable that exists outside the loop body.
     owner: Option<ScopeId>,
@@ -168,6 +186,16 @@ struct Binding<'a> {
     is_noted: bool,
     /// A branch has looked it up.
     was_read: bool,
+}
+
+/// The function call that is being planned.
+struct Call {
+    routine: Rc<Routine>,
+    /// Where the value goes, and the kind that the first `.return` gave it.
+    register: Register,
+    kind: Option<Kind>,
+    /// A jump from every `.return` to the end of the call.
+    returns: Vec<usize>,
 }
 
 struct LoopList {
@@ -209,6 +237,8 @@ enum Op {
     /// A branch looks up this binding.
     Note(u16),
     Return(Register, Kind),
+    /// Count a call of a function.
+    Call,
     End,
 }
 
@@ -228,15 +258,21 @@ pub(super) enum Outcome {
     GaveUp,
 }
 
-pub(super) struct NumericLoop<'a> {
-    bindings: Vec<Binding<'a>>,
+pub(super) struct NumericLoop {
+    bindings: Vec<Binding>,
     registers: Vec<f64>,
     lists: Vec<LoopList>,
     ops: Vec<Op>,
     /// The first binding of the scope that is being planned.
     scope_start: usize,
+    /// The bindings in the order they are looked up, and the first one of this scope.
+    lookups: Vec<u16>,
+    lookup_start: usize,
     /// How many branches around the current operation may not run.
     branches: usize,
+    /// The calls around the current operation, and how many the whole plan has.
+    calls: Vec<Call>,
+    call_count: usize,
     /// The plan covers the condition and the steps as well, and runs until the loop ends.
     pub(super) is_whole: bool,
     /// What the constants in the body take if all of them exist at the same time.
@@ -249,17 +285,18 @@ pub(super) struct NumericLoop<'a> {
     undo: Vec<Undo>,
 }
 
-impl<'a> NumericLoop<'a> {
+impl NumericLoop {
     pub(super) fn prepare(
         ctx: &mut ExecCtx,
-        cond: Option<&'a Expr>,
-        steps: &'a [Expr],
-        body: &'a [Stmt],
+        cond: Option<&Expr>,
+        steps: &[Expr],
+        body: &[Stmt],
     ) -> Option<Self> {
         // Keep the planning work bounded, and turn down most other loops without any
         if body.len() > MAX_STATEMENTS
             || !body.iter().all(|stmt| only_calculates(stmt, 0))
-            || ctx.pass.eval_depth + 4 * MAX_DEPTH >= MAX_EVAL_DEPTH
+            || ctx.pass.eval_depth + 4 * MAX_DEPTH * (MAX_CALLS + 1) >= MAX_EVAL_DEPTH
+            || ctx.pass.call_sites.len() + MAX_CALLS >= MAX_CALL_DEPTH
         {
             return None;
         }
@@ -283,7 +320,11 @@ impl<'a> NumericLoop<'a> {
             lists: Vec::new(),
             ops: Vec::with_capacity(32),
             scope_start: 0,
+            lookups: Vec::with_capacity(32),
+            lookup_start: 0,
             branches: 0,
+            calls: Vec::new(),
+            call_count: 0,
             is_whole,
             constant_bytes: 0,
             can_fail: false,
@@ -295,9 +336,9 @@ impl<'a> NumericLoop<'a> {
     fn whole_loop(
         &mut self,
         ctx: &mut ExecCtx,
-        cond: Option<&'a Expr>,
-        steps: &'a [Expr],
-        body: &'a [Stmt],
+        cond: Option<&Expr>,
+        steps: &[Expr],
+        body: &[Stmt],
     ) -> Result<(), Misfit> {
         self.ops.push(Op::Begin);
         let exit = cond
@@ -322,11 +363,12 @@ impl<'a> NumericLoop<'a> {
     }
 
     /// The statements of one scope.
-    fn statements(&mut self, ctx: &mut ExecCtx, body: &'a [Stmt], depth: usize) -> Option<()> {
+    fn statements(&mut self, ctx: &mut ExecCtx, body: &[Stmt], depth: usize) -> Option<()> {
         if depth > MAX_DEPTH {
             return None;
         }
         let outer_start = std::mem::replace(&mut self.scope_start, self.bindings.len());
+        let outer_lookup = std::mem::replace(&mut self.lookup_start, self.lookups.len());
         for stmt in body {
             if self.ops.len() > MAX_OPS {
                 return None;
@@ -353,12 +395,12 @@ impl<'a> NumericLoop<'a> {
                 } => {
                     let otherwise = self.condition(ctx, cond, 0)?;
                     self.branches += 1;
-                    self.ops.push(Op::EnterIf);
+                    self.enter_if();
                     self.statements(ctx, then_body, depth + 1)?;
                     if let Some(body) = else_body {
                         let end = self.jump(Op::Jump);
                         self.land(otherwise);
-                        self.ops.push(Op::EnterIf);
+                        self.enter_if();
                         self.statements(ctx, body, depth + 1)?;
                         self.land(end);
                     } else {
@@ -366,9 +408,15 @@ impl<'a> NumericLoop<'a> {
                     }
                     self.branches -= 1;
                 }
-                StmtKind::Return { value: Some(value) } if ctx.pass.function_depth > 0 => {
+                StmtKind::Return { value: Some(value) } => {
                     let result = self.expr(ctx, value, 0)?;
-                    self.ops.push(Op::Return(result.register, result.kind));
+                    if !self.calls.is_empty() {
+                        self.return_from_call(result)?;
+                    } else if ctx.pass.function_depth > 0 {
+                        self.ops.push(Op::Return(result.register, result.kind));
+                    } else {
+                        return None;
+                    }
                 }
                 _ => return None,
             }
@@ -379,14 +427,15 @@ impl<'a> NumericLoop<'a> {
             .filter(|b| b.is_local())
             .for_each(|b| b.visible = false);
         self.scope_start = outer_start;
+        self.lookup_start = outer_lookup;
         Some(())
     }
 
     fn declare(
         &mut self,
         ctx: &mut ExecCtx,
-        name: &'a Name,
-        value: &'a Expr,
+        name: &Name,
+        value: &Expr,
         is_variable: bool,
     ) -> Option<()> {
         let value = self.expr(ctx, value, 0)?;
@@ -395,11 +444,16 @@ impl<'a> NumericLoop<'a> {
             return None;
         }
         // Such a constant may have to be kept for the next pass
-        if !is_variable
-            && self.bindings[self.scope_start..]
+        let is_used = || {
+            let looked_up = self.lookups[self.lookup_start..]
                 .iter()
-                .any(|b| b.name == name)
-        {
+                .map(|&index| &self.bindings[usize::from(index)]);
+            self.bindings[self.scope_start..]
+                .iter()
+                .chain(looked_up)
+                .any(|b| b.name == *name)
+        };
+        if !is_variable && is_used() {
             return None;
         }
         if !is_variable {
@@ -410,8 +464,8 @@ impl<'a> NumericLoop<'a> {
             kind: value.kind,
         };
         self.store(operand.register, value);
-        self.bindings.push(Binding {
-            name,
+        self.bind(Binding {
+            name: name.clone(),
             operand,
             owner: None,
             is_variable,
@@ -419,11 +473,11 @@ impl<'a> NumericLoop<'a> {
             visible: true,
             is_noted: false,
             was_read: false,
-        });
+        })?;
         Some(())
     }
 
-    fn assignment(&mut self, ctx: &mut ExecCtx, expr: &'a Expr) -> Option<()> {
+    fn assignment(&mut self, ctx: &mut ExecCtx, expr: &Expr) -> Option<()> {
         let (target, op, value) = match &expr.kind {
             ExprKind::Assign { op, target, value } => (target, op.binary_op(), Some(value)),
             ExprKind::IncDec { target, inc, .. } => (
@@ -436,6 +490,10 @@ impl<'a> NumericLoop<'a> {
         let index = self.binding(ctx, target)?;
         let binding = &mut self.bindings[index];
         if !binding.is_variable || binding.operand.kind == Kind::List {
+            return None;
+        }
+        // `x + f()` has read `x` before the function changes it, but a plan would use the new value
+        if !self.calls.is_empty() && binding.owner.is_some() {
             return None;
         }
         binding.written = true;
@@ -457,11 +515,11 @@ impl<'a> NumericLoop<'a> {
     fn find(&self, name: &Name) -> Option<usize> {
         self.bindings
             .iter()
-            .position(|b| b.visible && b.name == name)
+            .position(|b| b.visible && b.name == *name)
     }
 
     /// The binding of a variable, constant or label that has its value now.
-    fn binding(&mut self, ctx: &mut ExecCtx, expr: &'a Expr) -> Option<usize> {
+    fn binding(&mut self, ctx: &mut ExecCtx, expr: &Expr) -> Option<usize> {
         let ExprKind::Ident { name, root: false } = &expr.kind else {
             return None;
         };
@@ -483,6 +541,12 @@ impl<'a> NumericLoop<'a> {
             }
             scope.children.contains_key(name).then_some(None)
         })??;
+        // A function and the loop can use the same variable, under names of their own
+        let known = |b: &Binding| owner.is_some() && b.owner == owner && b.name == *name;
+        if let Some(index) = self.bindings.iter().position(known) {
+            self.note(index);
+            return Some(index);
+        }
         let (kind, value) = match value {
             // In strict mode, reading a list can be an error. A step outside the plan can replace a
             // list, and the plan must not keep the old one in memory.
@@ -496,8 +560,8 @@ impl<'a> NumericLoop<'a> {
             value => Kind::of(value)?,
         };
         let register = self.register(value)?;
-        self.bindings.push(Binding {
-            name,
+        let index = self.bind(Binding {
+            name: name.clone(),
             operand: Operand { register, kind },
             owner,
             is_variable: owner.is_some(),
@@ -505,16 +569,22 @@ impl<'a> NumericLoop<'a> {
             visible: true,
             is_noted: false,
             was_read: false,
-        });
-        let index = self.bindings.len() - 1;
+        })?;
         self.note(index);
         Some(index)
+    }
+
+    fn bind(&mut self, binding: Binding) -> Option<usize> {
+        let index = self.bindings.len();
+        self.bindings.push(binding);
+        (index < MAX_BINDINGS).then_some(index)
     }
 
     /// A lookup can make a constant that is defined later visible to the next pass. The first
     /// iterations have run without a plan, and that covers all lookups except those in branches.
     fn note(&mut self, index: usize) {
         let binding = &mut self.bindings[index];
+        self.lookups.push(index as u16);
         if binding.is_noted {
             return;
         }
@@ -566,13 +636,15 @@ impl<'a> NumericLoop<'a> {
     fn land(&mut self, jump: usize) {
         // Too long a plan is dropped in the end
         let here = self.ops.len() as u16;
-        if let Op::Jump(to) | Op::JumpUnless(_, to) | Op::JumpIf(_, to) = &mut self.ops[jump] {
+        if let Some(Op::Jump(to) | Op::JumpUnless(_, to) | Op::JumpIf(_, to)) =
+            self.ops.get_mut(jump)
+        {
             *to = here;
         }
     }
 
     /// Jump away if the condition does not hold.
-    fn condition(&mut self, ctx: &mut ExecCtx, expr: &'a Expr, depth: usize) -> Option<usize> {
+    fn condition(&mut self, ctx: &mut ExecCtx, expr: &Expr, depth: usize) -> Option<usize> {
         let value = self.expr(ctx, expr, depth)?;
         let truth = self.truth(ctx, value)?;
         Some(self.jump(|to| Op::JumpUnless(truth.register, to)))
@@ -609,7 +681,7 @@ impl<'a> NumericLoop<'a> {
         Some(Operand { register, kind })
     }
 
-    fn expr(&mut self, ctx: &mut ExecCtx, expr: &'a Expr, depth: usize) -> Option<Operand> {
+    fn expr(&mut self, ctx: &mut ExecCtx, expr: &Expr, depth: usize) -> Option<Operand> {
         if depth > MAX_DEPTH || self.ops.len() > MAX_OPS {
             return None;
         }
@@ -677,7 +749,7 @@ impl<'a> NumericLoop<'a> {
         }
     }
 
-    fn list(&mut self, ctx: &mut ExecCtx, expr: &'a Expr) -> Option<u16> {
+    fn list(&mut self, ctx: &mut ExecCtx, expr: &Expr) -> Option<u16> {
         // A scope of that name goes first, also one further out
         if ctx.try_resolve_scope_chain(expr).is_some() {
             return None;
@@ -690,9 +762,9 @@ impl<'a> NumericLoop<'a> {
     fn read_list(
         &mut self,
         ctx: &mut ExecCtx,
-        list: &'a Expr,
+        list: &Expr,
         method: &str,
-        args: &'a [Expr],
+        args: &[Expr],
         depth: usize,
     ) -> Option<Operand> {
         let list = self.list(ctx, list)?;
@@ -719,9 +791,9 @@ impl<'a> NumericLoop<'a> {
     fn change_list(
         &mut self,
         ctx: &mut ExecCtx,
-        list: &'a Expr,
+        list: &Expr,
         method: &str,
-        args: &'a [Expr],
+        args: &[Expr],
     ) -> Option<()> {
         let list = self.list(ctx, list)?;
         self.lists[usize::from(list)].written = true;
@@ -777,13 +849,17 @@ impl<'a> NumericLoop<'a> {
     fn call(
         &mut self,
         ctx: &mut ExecCtx,
-        callee: &'a Expr,
-        args: &'a [Expr],
+        callee: &Expr,
+        args: &[Expr],
         depth: usize,
     ) -> Option<Operand> {
         let ExprKind::Ident { name, root: false } = &callee.kind else {
             return None;
         };
+        let start = ctx.lookup_start(false);
+        if let Some(routine) = ctx.function_from(start, true, name, Some(args.len())) {
+            return self.call_function(ctx, routine, args, depth);
+        }
         let function = ctx.visible_math_function(name, args.len())?;
         let mut operands = [0; 2];
         for (arg, operand) in args.iter().zip(&mut operands) {
@@ -807,10 +883,131 @@ impl<'a> NumericLoop<'a> {
         })
     }
 
+    /// Make the body of a function a part of the plan.
+    fn call_function(
+        &mut self,
+        ctx: &mut ExecCtx,
+        routine: Rc<Routine>,
+        args: &[Expr],
+        depth: usize,
+    ) -> Option<Operand> {
+        if self.calls.len() == MAX_CALLS
+            || self.calls.iter().any(|c| Rc::ptr_eq(&c.routine, &routine))
+            || routine.body.len() > MAX_STATEMENTS
+            || routine.params.len() > MAX_BINDINGS
+            || !always_returns(&routine.body)
+            || !routine.body.iter().all(|stmt| only_calculates(stmt, 0))
+        {
+            return None;
+        }
+        let values: Vec<Operand> = args
+            .iter()
+            .map(|arg| self.argument(ctx, arg, depth))
+            .collect::<Option<_>>()?;
+        self.ops.push(Op::Call);
+        self.call_count += 1;
+
+        // The function sees its parameters and what is around its definition
+        let first = self.bindings.len();
+        let hidden: Vec<usize> = (0..first).filter(|&i| self.bindings[i].visible).collect();
+        hidden
+            .iter()
+            .for_each(|&i| self.bindings[i].visible = false);
+        // A `.return` or an error can have ended the function early so far
+        self.branches += 1;
+        let scope = std::mem::replace(&mut ctx.names.current_scope, routine.def_scope);
+        let result = self.function_body(ctx, routine, &values);
+        ctx.names.current_scope = scope;
+        self.branches -= 1;
+        self.bindings[first..]
+            .iter_mut()
+            .for_each(|b| b.visible = false);
+        hidden.iter().for_each(|&i| self.bindings[i].visible = true);
+        result
+    }
+
+    fn argument(&mut self, ctx: &mut ExecCtx, arg: &Expr, depth: usize) -> Option<Operand> {
+        if matches!(arg.kind, ExprKind::Ident { .. }) {
+            self.binding(ctx, arg)
+                .map(|index| self.bindings[index].operand)
+        } else {
+            self.expr(ctx, arg, depth)
+        }
+    }
+
+    fn function_body(
+        &mut self,
+        ctx: &mut ExecCtx,
+        routine: Rc<Routine>,
+        args: &[Operand],
+    ) -> Option<Operand> {
+        for (name, &value) in routine.params.iter().zip(args) {
+            if self.find(name).is_some() {
+                return None;
+            }
+            // The register of a list says which one it is, and does not change
+            let is_list = value.kind == Kind::List;
+            let operand = if is_list {
+                value
+            } else {
+                let to = self.literal(0.0, value.kind)?;
+                self.store(to.register, value);
+                to
+            };
+            self.bind(Binding {
+                name: name.clone(),
+                operand,
+                owner: None,
+                is_variable: true,
+                written: !is_list,
+                visible: true,
+                is_noted: false,
+                was_read: false,
+            })?;
+        }
+        let register = self.register(0.0)?;
+        self.calls.push(Call {
+            routine: routine.clone(),
+            register,
+            kind: None,
+            returns: Vec::new(),
+        });
+        self.statements(ctx, &routine.body, 0)?;
+        let call = self.calls.pop()?;
+        // The only `.return` is the last operation already
+        if call.returns.len() == 1 && call.returns[0] + 1 == self.ops.len() {
+            self.ops.pop();
+        }
+        call.returns.iter().for_each(|&jump| self.land(jump));
+        Some(Operand {
+            register,
+            kind: call.kind?,
+        })
+    }
+
+    fn return_from_call(&mut self, value: Operand) -> Option<()> {
+        let call = self.calls.last_mut()?;
+        if *call.kind.get_or_insert(value.kind) != value.kind {
+            return None;
+        }
+        let register = call.register;
+        self.store(register, value);
+        let jump = self.jump(Op::Jump);
+        self.calls.last_mut()?.returns.push(jump);
+        Some(())
+    }
+
+    /// Scopes in a function are gone when it ends, and are not counted.
+    fn enter_if(&mut self) {
+        if self.calls.is_empty() {
+            self.ops.push(Op::EnterIf);
+        }
+    }
+
     /// Run the whole loop, or the body once. `iterations` counts those of this loop so far.
     pub(super) fn run(&mut self, ctx: &mut ExecCtx, iterations: &mut usize) -> Outcome {
         // The plan makes no scopes or symbols, so near a limit it could run where they don't fit
-        if ctx.names.scopes.count() + 2 * MAX_DEPTH >= MAX_SCOPES
+        if ctx.names.scopes.count() + 2 * MAX_DEPTH * (MAX_CALLS + 1) >= MAX_SCOPES
             || !ctx.budget.has_memory_for(self.constant_bytes)
         {
             return Outcome::Skipped;
@@ -821,7 +1018,7 @@ impl<'a> NumericLoop<'a> {
             if let Some(id) = binding.owner {
                 let value = ctx.names.scopes[id]
                     .vars
-                    .get(binding.name)
+                    .get(&binding.name)
                     .filter(|var| !var.forward)
                     .map(|var| &var.value);
                 let register = &mut self.registers[usize::from(binding.operand.register)];
@@ -841,10 +1038,12 @@ impl<'a> NumericLoop<'a> {
         {
             return Outcome::Skipped;
         }
-        let limit = ctx
-            .budget
-            .iterations_left()
-            .min(MAX_LOOP_ITERATIONS.saturating_sub(*iterations));
+        // Calls count as iterations of the pass
+        let left = ctx.budget.iterations_left();
+        if self.call_count > left {
+            return Outcome::Skipped;
+        }
+        let limit = MAX_LOOP_ITERATIONS.saturating_sub(*iterations);
         let keeps_scopes = ctx.names.transient_base.is_none();
         let first_scope = ctx.pass.anon_scope_seq;
         // Bindings of the previous pass at this position must be kept
@@ -856,7 +1055,7 @@ impl<'a> NumericLoop<'a> {
                     .contains_key(&(ctx.names.current_scope, first_scope + scopes + 1))
         };
         // Count anonymous scopes, so that later ones get the same number in every pass
-        let (mut entered, mut scopes) = (0, 0);
+        let (mut entered, mut scopes, mut called) = (0, 0, 0);
         if !self.is_whole {
             if is_kept(ctx, 0) {
                 return Outcome::Skipped;
@@ -864,7 +1063,7 @@ impl<'a> NumericLoop<'a> {
             scopes = 1;
             self.save();
         }
-        let mut before = (0, 0);
+        let mut before = (0, 0, 0);
         let mut next = 0;
         let mut returned = None;
         let outcome = loop {
@@ -950,10 +1149,11 @@ impl<'a> NumericLoop<'a> {
                     }
                 }
                 Op::Begin => {
-                    if entered == limit || is_kept(ctx, scopes) {
+                    let is_over = entered == limit || entered + called + self.call_count >= left;
+                    if is_over || is_kept(ctx, scopes) {
                         break Outcome::Skipped;
                     }
-                    before = (entered, scopes);
+                    before = (entered, scopes, called);
                     self.save();
                 }
                 Op::Enter => {
@@ -961,6 +1161,7 @@ impl<'a> NumericLoop<'a> {
                     scopes += 1;
                 }
                 Op::EnterIf => scopes += 1,
+                Op::Call => called += 1,
                 Op::Note(index) => self.bindings[usize::from(index)].was_read = true,
                 Op::Return(value, kind) => {
                     returned = Some(kind.value(get(registers, value)));
@@ -970,7 +1171,7 @@ impl<'a> NumericLoop<'a> {
             }
         };
         if outcome == Outcome::GaveUp {
-            (entered, scopes) = before;
+            (entered, scopes, called) = before;
             self.registers.copy_from_slice(&self.saved);
             self.undo_changes();
         }
@@ -978,7 +1179,7 @@ impl<'a> NumericLoop<'a> {
         for binding in self.bindings.iter().filter(|b| b.written) {
             if let Some(var) = binding
                 .owner
-                .and_then(|id| ctx.names.scopes[id].vars.get_mut(binding.name))
+                .and_then(|id| ctx.names.scopes[id].vars.get_mut(&binding.name))
             {
                 let Operand { register, kind } = binding.operand;
                 var.value = kind.value(self.registers[usize::from(register)]);
@@ -986,9 +1187,9 @@ impl<'a> NumericLoop<'a> {
         }
         for binding in self.bindings.iter_mut().filter(|b| b.was_read) {
             binding.was_read = false;
-            ctx.note_lookup(binding.name, false);
+            ctx.note_lookup(&binding.name, false);
         }
-        ctx.budget.add_iterations(entered);
+        ctx.budget.add_iterations(entered + called);
         *iterations += entered;
         if keeps_scopes {
             ctx.pass.anon_scope_seq += scopes;
@@ -1023,7 +1224,7 @@ impl<'a> NumericLoop<'a> {
     }
 }
 
-impl Binding<'_> {
+impl Binding {
     /// Declared in the loop body.
     fn is_local(&self) -> bool {
         self.owner.is_none() && self.written

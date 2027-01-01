@@ -715,7 +715,7 @@ impl<'a> ExecCtx<'a> {
         (!is_replaced).then_some(function)
     }
 
-    fn function_from(
+    pub(super) fn function_from(
         &self,
         start: ScopeId,
         outer: bool,
