@@ -3,8 +3,8 @@
 
 use dropkick_core::assembler::{assemble_with_listing, Listing};
 use dropkick_core::{
-    assemble, assemble_with_plugins, AssembleResult, FileProvider, MemoryFileProvider,
-    ModifierInput, NoopPluginHost, PluginHost, PluginSpec,
+    assemble, assemble_with_plugins, AssembleOptions, AssembleResult, FileProvider,
+    MemoryFileProvider, ModifierInput, NoopPluginHost, PluginHost, PluginSpec,
 };
 
 /// Assemble in both ways, compare everything and return the result.
@@ -351,4 +351,50 @@ fn assemble_lines(source: &str) -> AssembleResult {
     assert_eq!(result.logs.len(), separate.logs.len());
     assert_eq!(result.diagnostics, separate.diagnostics);
     result
+}
+
+/// The struct definition that is reported as a duplicate replaces the layout all the same.
+#[test]
+fn a_struct_defined_twice_settles() {
+    let result = same(
+        r#"
+        *=$1000
+        .var n=1
+        .asserterror "duplicate", {
+         .if (S().getFieldNames().size()>1) .eval n=S().getFieldNames().size()
+         .struct S {x}
+         .errorif PI>2, "early"
+         .struct S {x,y}
+         .errorif n<2, "again"
+         .struct S {x,y,z}
+        }
+        .const PI=1
+        .const m=Matrix().set(0,0,min(2,n))
+        .eval m.set(0,0,2)
+        .byte n
+        "#,
+    );
+    assert!(!result.has_errors(), "{:?}", result.diagnostics);
+    assert_eq!(result.bin_bytes(), [3]);
+}
+
+/// The matrix is the same at its definition, but is then filled with another number.
+#[test]
+fn a_matrix_that_agrees_at_its_definition_needs_no_extra_pass() {
+    let mut vfs = MemoryFileProvider::new();
+    vfs.add_text(
+        "main.asm",
+        ".var values=List()\n.break values.add(7)\n\
+         .const m=Matrix().set(0,0,values.size())\n.eval m.set(0,0,k)\n.label k=1\n\
+         .printnow \"pass\"\n.assert \"ok\", 1, 1\n.byte values.get(0)",
+    );
+    let options = AssembleOptions {
+        strict_kickass: true,
+        ..Default::default()
+    };
+    let result = assemble("main.asm", &vfs, &options);
+    assert!(!result.has_errors(), "{:?}", result.diagnostics);
+    let count = |text| result.logs.iter().filter(|log| log.contains(text)).count();
+    assert_eq!(count("pass"), 2);
+    assert_eq!(count("Made 1 asserts"), 1, "{:?}", result.logs);
 }

@@ -317,6 +317,26 @@ fn exec_plugins_receive_arguments_as_plain_text() {
     assert!(!Path::new(&p.path("pwned")).exists());
 }
 
+/// The `.modify` block passes its byte on once the plugin is registered, which moves `E`.
+#[test]
+fn a_plugin_registered_late_settles_with_a_filled_matrix() {
+    let source = r#"*=$1000
+.modify P() { .byte 1 }
+.plugin exec P command
+.const command="cat"
+.const m=Matrix().set(0,0,*-$1000)
+.eval m.set(0,0,1)
+.asserterror "x", {
+ .if (* == $1000) .label @E=1
+ .error "x"
+}
+.byte E
+"#;
+    let p = Project::new("late_plugin", &[("main.asm", source)]);
+    p.succeeds(&["main.asm", "--allow-exec-plugins"]);
+    assert_eq!(&p.read("main.prg").unwrap()[2..], [1, 2]);
+}
+
 #[test]
 fn aliased_import_cycles_and_importonce() {
     // Symlink directory loop (`sub -> .`) must fail immediately as a circular import.
@@ -431,7 +451,14 @@ fn adjacent_configuration_selects_dtv() {
         "adjacent",
         &[("main.asm", "*=$1000\nsac #1\n"), ("KickAss.cfg", "-dtv\n")],
     );
-    fs::copy(env!("CARGO_BIN_EXE_dropkick"), p.path("dropkick")).unwrap();
+    // Copied by another process: a program that another test starts meanwhile would inherit the
+    // open file, and Linux does not run a file that is open for writing
+    assert!(Command::new("cp")
+        .arg(env!("CARGO_BIN_EXE_dropkick"))
+        .arg(p.path("dropkick"))
+        .status()
+        .unwrap()
+        .success());
     assert!(Command::new(p.path("dropkick"))
         .current_dir(p.path(""))
         .arg("main.asm")

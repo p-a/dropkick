@@ -247,7 +247,8 @@ impl ExecCtx<'_> {
         run(self);
         self.pass.expects_error = expects_error;
         self.pass.aborted = aborted || self.budget.fatal;
-        self.pass.convergence = convergence;
+        let inner = std::mem::replace(&mut self.pass.convergence, convergence);
+        self.pass.hidden_changes |= inner.changed || !inner.container_checks.is_empty();
         std::mem::replace(&mut self.messages.errors, errors)
     }
 }

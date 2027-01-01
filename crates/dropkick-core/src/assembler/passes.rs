@@ -54,11 +54,15 @@ impl<'a> ExecCtx<'a> {
 
     /// Whether this pass agrees with the one before it, as far as it has come.
     fn is_settled(&self) -> bool {
-        // On another path a name or a numbered scope of the previous pass may have been in use
-        // that is not there any more
         !self.pass.convergence.changed
             && self.pass.convergence.unresolved == 0
-            && self.pass.path == self.previous.path
+            && self.took_same_path()
+    }
+
+    /// On another path a name or a numbered scope of the previous pass may have been in use that
+    /// is not there any more.
+    fn took_same_path(&self) -> bool {
+        self.pass.path == self.previous.path
             && self.pass.anon_scope_seq == self.previous.anon_scope_seq
             && self.names.scopes.count() == self.previous.scope_count
     }
@@ -139,19 +143,36 @@ impl<'a> ExecCtx<'a> {
             self.reject_trial();
         }
         self.resolve_embedded_segments();
+        self.pass.hidden_changes |= !self.took_same_path();
         for context::ContainerCheck {
             scope,
             name,
             old,
+            at_definition,
             span,
         } in std::mem::take(&mut self.pass.convergence.container_checks)
         {
-            let change = self
+            let new = self
                 .names
                 .scopes
                 .get(scope)
                 .and_then(|s| s.symbols.get(&name))
-                .map_or(Change::Changed, |s| old.change_from(&s.value));
+                .map(|s| &s.value);
+            let change = match (at_definition, new) {
+                (None, Some(new)) => old.change_from(new),
+                (Some(defined), Some(new)) => match (defined, old.is_same_matrix(new)) {
+                    (Change::Unchanged, is_same) => {
+                        if !is_same {
+                            // Settled, but the script filled it differently
+                            self.reject_trial();
+                        }
+                        Change::Unchanged
+                    }
+                    (_, true) if !self.pass.hidden_changes => Change::Unchanged,
+                    (defined, _) => defined,
+                },
+                (_, None) => Change::Changed,
+            };
             self.record_change(change, &name, &span);
         }
         // Internal convergence checks may continue after forward references settle.
