@@ -108,6 +108,7 @@ impl<'a> ExecCtx<'a> {
                     self.modifiers.registered.insert(plugin_spec);
                     // The next pass can use it from the start
                     self.reject_trial();
+                    self.pass.hidden_changes = true;
                 }
                 Err(e) => self.error_code(DiagnosticCode::PluginLoad, e, span),
             }

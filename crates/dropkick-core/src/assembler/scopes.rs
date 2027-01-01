@@ -291,11 +291,10 @@ impl<'a> ExecCtx<'a> {
         if local || self.names.scopes[scope_id].is_transient {
             return;
         }
-        if matches!(
-            self.names.scopes[scope_id].symbols[name].value,
-            Value::Matrix(_) | Value::CmdArg { .. }
-        ) {
-            // Compared here, although the script can still change them in this pass
+        let value = &self.names.scopes[scope_id].symbols[name].value;
+        let is_matrix = matches!(value, Value::Matrix(_));
+        if matches!(value, Value::CmdArg { .. }) {
+            // Compared here, although the script can still change it in this pass
             self.reject_trial();
         }
         self.pass.convergence.defined_count += 1;
@@ -309,15 +308,33 @@ impl<'a> ExecCtx<'a> {
                             scope: scope_id,
                             name: name.clone(),
                             old: old.value,
+                            at_definition: None,
                             span: span.clone(),
                         });
                 } else if old.forward != forward {
                     self.mark_changed(name, span);
                 } else {
-                    let change = old
-                        .value
-                        .change_from(&self.names.scopes[scope_id].symbols[name].value);
-                    self.record_change(change, name, span);
+                    let value = &self.names.scopes[scope_id].symbols[name].value;
+                    let change = old.value.change_from(value);
+                    self.pass.hidden_changes |= old.value.sign_differs(value);
+                    if is_matrix
+                        && matches!(old.value, Value::Matrix(_))
+                        && !self.pass.hidden_changes
+                    {
+                        // The script can still fill the new matrix
+                        self.pass
+                            .convergence
+                            .container_checks
+                            .push(context::ContainerCheck {
+                                scope: scope_id,
+                                name: name.clone(),
+                                old: old.value,
+                                at_definition: Some(change),
+                                span: span.clone(),
+                            });
+                    } else {
+                        self.record_change(change, name, span);
+                    }
                 }
             }
             _ => self.mark_changed(name, span),
@@ -441,6 +458,8 @@ impl<'a> ExecCtx<'a> {
             )
             .map(|s| (s.defined_pass, Rc::ptr_eq(&s.layout, layout)));
         if old.is_some_and(|(defined, _)| defined == pass) {
+            // The new layout is in use all the same
+            self.pass.hidden_changes = true;
             self.error_code(
                 DiagnosticCode::DuplicateSymbol,
                 format!("The struct '{name}' is already defined"),
@@ -508,6 +527,7 @@ impl<'a> ExecCtx<'a> {
             if later && self.pass.phase == Phase::Trial && !symbol.value.equal_is_same() {
                 self.pass.trial_failed = true;
             }
+            self.pass.hidden_changes |= later && symbol.value.equal_may_hide_change();
             (
                 symbol.value.clone(),
                 symbol.forward || later,

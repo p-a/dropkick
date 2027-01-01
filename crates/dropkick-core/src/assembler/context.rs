@@ -8,6 +8,9 @@ pub(super) struct ContainerCheck {
     pub(super) scope: ScopeId,
     pub(super) name: Name,
     pub(super) old: Value,
+    /// How a matrix compared when it was defined. If it differed there, it can still agree at
+    /// the end, unless the pass may have hidden changes: the script may even have changed `old`.
+    pub(super) at_definition: Option<Change>,
     pub(super) span: SourceSpan,
 }
 
@@ -61,6 +64,11 @@ pub(super) struct PassState {
     pub(super) phase: Phase,
     /// Something in this trial must be reported by a real final pass.
     pub(super) trial_failed: bool,
+    /// Something may have changed that the comparison with the previous pass does not show: the
+    /// pass read an old value that can be equal but not the same, a 0 became -0, a definition
+    /// changed inside `.asserterror`, a struct was defined twice, a plugin was registered, or the
+    /// pass took another path through the program.
+    pub(super) hidden_changes: bool,
     /// Fingerprint of the scopes entered and the names defined so far, in order.
     pub(super) path: u64,
     pub(super) convergence: Convergence,

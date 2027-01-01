@@ -67,8 +67,42 @@ impl Value {
         }
     }
 
+    /// Whether the value can differ from one that `change_from` calls unchanged, in a way that
+    /// `sign_differs` does not find either.
+    pub(crate) fn equal_may_hide_change(&self) -> bool {
+        match self {
+            Self::Number(n) => n.is_nan(),
+            Self::Vector(_) => false,
+            _ => !self.equal_is_same(),
+        }
+    }
+
     pub(crate) fn change_from(&self, other: &Value) -> Change {
         Comparison::new(true).result(self, other)
+    }
+
+    /// Whether both are matrices that a script cannot tell apart.
+    pub(crate) fn is_same_matrix(&self, other: &Value) -> bool {
+        let (Self::Matrix(a), Self::Matrix(b)) = (self, other) else {
+            return false;
+        };
+        let (a, b) = (a.get(), b.get());
+        a.iter()
+            .flatten()
+            .zip(b.iter().flatten())
+            .all(|(a, b)| a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan()))
+    }
+
+    /// Whether one holds 0 where the other holds -0, which compare as equal.
+    pub(crate) fn sign_differs(&self, other: &Value) -> bool {
+        let differ = |a: &f64, b: &f64| {
+            *a == 0.0 && *b == 0.0 && a.is_sign_negative() != b.is_sign_negative()
+        };
+        match (self, other) {
+            (Self::Number(a), Self::Number(b)) => differ(a, b),
+            (Self::Vector(a), Self::Vector(b)) => a.iter().zip(b.iter()).any(|(a, b)| differ(a, b)),
+            _ => false,
+        }
     }
 
     fn container_identity(&self) -> Option<*const ()> {

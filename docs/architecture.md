@@ -25,9 +25,9 @@ to follow a build from source to `AssembleResult`.
    Otherwise its record is discarded. `.asserterror` always rejects the trial,
    because changes inside it are not reported. So does reading a container or a
    zero from the pass before, which can be equal but not the same, and defining
-   a matrix or command argument, which can change after it is compared. Code
-   that runs only for the result must ask `is_recording`, and must not change
-   how the rest of the pass runs. Strict mode, debug dumps and listings use
+   a command argument, which can change after it is compared. Code that runs
+   only for the result must ask `is_recording`, and must not change how the rest
+   of the pass runs. Strict mode, debug dumps and listings use
    `Resolve` instead.
 5. Without an accepted trial, and unless a fatal error stopped the build,
    `Phase::Emit` runs once more.
@@ -50,8 +50,11 @@ previous pass are visible, along with built-ins (pass zero). Older definitions
 can belong to branches that no longer run. Only final-pass labels and scopes
 belong in the exported symbol tree.
 
-Scalar definitions can be compared when assigned. A list or map may still be
-mutated later, so `ContainerCheck` defers comparison to the end of the pass.
+Scalar definitions can be compared when assigned. A list, map, struct or matrix may
+still be mutated later, so `ContainerCheck` defers comparison to the end of the
+pass. A matrix that agrees with the previous pass at its definition is settled.
+Otherwise it can still agree at the end, unless the pass may have
+`hidden_changes`, such as a script that changed the old matrix.
 Comparison tracks pairs of containers on the current path to recognize cycles.
 Exceeding 64 levels or 20 million comparison nodes during final convergence
 checks produces a `ResourceLimit` diagnostic.
