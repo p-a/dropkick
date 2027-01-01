@@ -1,4 +1,5 @@
-use super::stdlib::is_builtin;
+use super::numeric_loop::number_op;
+use super::stdlib::{is_builtin, math_function, MathFunction};
 use super::*;
 use std::borrow::Cow;
 
@@ -362,26 +363,13 @@ impl<'a> ExecCtx<'a> {
                 span,
             );
         };
-        let (ia, ib) = (a as i64, b as i64);
+        if op == BinaryOp::Mod && b == 0.0 {
+            return self.fail_code(DiagnosticCode::Arithmetic, "Modulo by zero", span);
+        }
+        let result = number_op(op, a, b);
         match op {
-            BinaryOp::Add => Value::Number(a + b),
-            BinaryOp::Sub => Value::Number(a - b),
-            BinaryOp::Mul => Value::Number(a * b),
-            BinaryOp::Div => Value::Number(a / b),
-            BinaryOp::Mod if b == 0.0 => {
-                self.fail_code(DiagnosticCode::Arithmetic, "Modulo by zero", span)
-            }
-            BinaryOp::Mod => Value::Number(a % b),
-            BinaryOp::Shl => Value::int(ia.wrapping_shl(ib as u32)),
-            BinaryOp::Shr => Value::int(ia.wrapping_shr(ib as u32)),
-            BinaryOp::BitAnd => Value::int(ia & ib),
-            BinaryOp::BitOr => Value::int(ia | ib),
-            BinaryOp::BitXor => Value::int(ia ^ ib),
-            BinaryOp::Lt => Value::Bool(a < b),
-            BinaryOp::Le => Value::Bool(a <= b),
-            BinaryOp::Gt => Value::Bool(a > b),
-            BinaryOp::Ge => Value::Bool(a >= b),
-            BinaryOp::Eq | BinaryOp::Ne | BinaryOp::LogAnd | BinaryOp::LogOr => Value::Unresolved,
+            BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge => Value::Bool(result != 0.0),
+            _ => Value::Number(result),
         }
     }
 
@@ -714,6 +702,17 @@ impl<'a> ExecCtx<'a> {
             return Some(self.fail_code(DiagnosticCode::InvalidArgumentCount, msg, span));
         }
         None
+    }
+
+    /// The math function that a call of `name` runs, unless the program has its own.
+    pub(super) fn visible_math_function(&self, name: &Name, args: usize) -> Option<MathFunction> {
+        let function = math_function(name, args)?;
+        let start = self.lookup_start(false);
+        let is_replaced = self.function_from(start, true, name, None).is_some()
+            || self
+                .scopes_from(start, true)
+                .any(|id| self.struct_in(id, name).is_some());
+        (!is_replaced).then_some(function)
     }
 
     fn function_from(

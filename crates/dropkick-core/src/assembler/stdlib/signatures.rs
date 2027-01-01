@@ -121,7 +121,7 @@ use ArgumentSpec as Args;
 macro_rules! operations {
     ($kind:ident { $($variant:ident => $name:literal $(| $alias:literal)* : $args:expr),+ $(,)? }) => {
         #[derive(Clone, Copy, PartialEq, Eq)]
-        pub(super) enum $kind { $($variant),+ }
+        pub(in crate::assembler) enum $kind { $($variant),+ }
 
         impl $kind {
             fn resolve(name: &str) -> Option<(Self, ArgumentSpec)> {

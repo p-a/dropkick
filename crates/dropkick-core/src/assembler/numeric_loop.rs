@@ -1,0 +1,826 @@
+//! Run loops that only calculate with numbers as a list of simple operations on registers.
+//! Such a loop can read and assign variables, use `.if` and `.return`, and call the functions
+//! of the math library. Everything else, such as errors, a forward reference or a limit that
+//! is reached, is left to `exec_loop`, which then runs that iteration from its start.
+use super::stdlib::{pure_math, MathFunction};
+use super::*;
+
+/// Run this many iterations first: a plan does not pay for itself in a shorter loop.
+pub(super) const ITERATIONS_BEFORE_PLAN: usize = 4;
+const MAX_STATEMENTS: usize = 64;
+const MAX_OPS: usize = 512;
+/// Nested `.if` bodies, and operators in one expression.
+const MAX_DEPTH: usize = 16;
+
+/// `a op b` for two numbers. Comparisons give 0 or 1. The caller checks for modulo by zero.
+#[inline(always)]
+pub(super) fn number_op(op: BinaryOp, a: f64, b: f64) -> f64 {
+    let (ia, ib) = (a as i64, b as i64);
+    let truth = |is_true: bool| if is_true { 1.0 } else { 0.0 };
+    match op {
+        BinaryOp::Add => a + b,
+        BinaryOp::Sub => a - b,
+        BinaryOp::Mul => a * b,
+        BinaryOp::Div => a / b,
+        BinaryOp::Mod => a % b,
+        BinaryOp::Shl => ia.wrapping_shl(ib as u32) as f64,
+        BinaryOp::Shr => ia.wrapping_shr(ib as u32) as f64,
+        BinaryOp::BitAnd => (ia & ib) as f64,
+        BinaryOp::BitOr => (ia | ib) as f64,
+        BinaryOp::BitXor => (ia ^ ib) as f64,
+        BinaryOp::Eq => truth(a == b),
+        BinaryOp::Ne => truth(a != b),
+        BinaryOp::Lt => truth(a < b),
+        BinaryOp::Le => truth(a <= b),
+        BinaryOp::Gt => truth(a > b),
+        BinaryOp::Ge => truth(a >= b),
+        BinaryOp::LogAnd => truth(a != 0.0 && b != 0.0),
+        BinaryOp::LogOr => truth(a != 0.0 || b != 0.0),
+    }
+}
+
+/// Whether the statement could be part of a plan, as far as its syntax tells.
+fn only_calculates(stmt: &Stmt, depth: usize) -> bool {
+    let fits = |body: &Vec<Stmt>| body.iter().all(|s| only_calculates(s, depth + 1));
+    match &stmt.kind {
+        StmtKind::ConstDecl { value, .. }
+        | StmtKind::VarDecl {
+            value: Some(value), ..
+        }
+        | StmtKind::Return { value: Some(value) } => is_calculation(value, 0),
+        StmtKind::Eval { expr } => is_assignment(expr),
+        StmtKind::If {
+            cond,
+            then_body,
+            else_body,
+        } => {
+            depth <= MAX_DEPTH
+                && is_calculation(cond, 0)
+                && fits(then_body)
+                && else_body.as_ref().is_none_or(fits)
+        }
+        _ => false,
+    }
+}
+
+fn is_assignment(expr: &Expr) -> bool {
+    match &expr.kind {
+        ExprKind::Assign { value, .. } => is_calculation(value, 0),
+        ExprKind::IncDec { .. } => true,
+        _ => false,
+    }
+}
+
+fn is_calculation(expr: &Expr, depth: usize) -> bool {
+    let fits = |e: &Expr| is_calculation(e, depth + 1);
+    depth <= MAX_DEPTH
+        && match &expr.kind {
+            ExprKind::Int(_)
+            | ExprKind::Float(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Ident { root: false, .. } => true,
+            ExprKind::Unary { expr, .. } => fits(expr),
+            ExprKind::Binary { left, right, .. } => fits(left) && fits(right),
+            ExprKind::Ternary {
+                cond,
+                then_expr,
+                else_expr,
+            } => fits(cond) && fits(then_expr) && fits(else_expr),
+            ExprKind::Call { callee, args } => fits(callee) && args.iter().all(fits),
+            _ => false,
+        }
+}
+
+type Register = u16;
+
+/// What a register holds. A boolean is stored as 0 or 1.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Number,
+    Bool,
+}
+
+impl Kind {
+    fn of(value: &Value) -> Option<(Self, f64)> {
+        match value {
+            Value::Number(n) => Some((Self::Number, *n)),
+            Value::Bool(b) => Some((Self::Bool, f64::from(u8::from(*b)))),
+            _ => None,
+        }
+    }
+
+    fn value(self, n: f64) -> Value {
+        match self {
+            Self::Number => Value::Number(n),
+            Self::Bool => Value::Bool(n != 0.0),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Operand {
+    register: Register,
+    kind: Kind,
+}
+
+struct Binding<'a> {
+    name: &'a Name,
+    operand: Operand,
+    /// The scope of a variable that exists outside the loop body.
+    owner: Option<ScopeId>,
+    is_variable: bool,
+    written: bool,
+    /// Its `.if` body has not ended.
+    visible: bool,
+    /// Every iteration looks it up.
+    is_noted: bool,
+    /// A branch has looked it up.
+    was_read: bool,
+}
+
+#[derive(Clone, Copy)]
+enum Op {
+    Binary(BinaryOp, Register, Register, Register),
+    /// Modulo with a divisor that can be zero.
+    Modulo(Register, Register, Register),
+    Math(MathFunction, Register, Register, Register),
+    Negate(Register, Register),
+    HighByte(Register, Register),
+    Copy(Register, Register),
+    Jump(u16),
+    JumpUnless(Register, u16),
+    JumpIf(Register, u16),
+    /// Before the condition of each iteration.
+    Begin,
+    /// The condition holds.
+    Enter,
+    /// An `.if` body starts.
+    EnterIf,
+    /// A branch looks up this binding.
+    Note(u16),
+    Return(Register, Kind),
+    End,
+}
+
+/// The part of a loop that a plan cannot run.
+enum Misfit {
+    Body,
+    /// The condition or a step.
+    Control,
+}
+
+#[derive(PartialEq, Eq)]
+pub(super) enum Outcome {
+    Finished,
+    /// Nothing was done. `exec_loop` has to run the next iteration.
+    Skipped,
+    /// As `Skipped`, and do not use the plan again.
+    GaveUp,
+}
+
+pub(super) struct NumericLoop<'a> {
+    bindings: Vec<Binding<'a>>,
+    registers: Vec<f64>,
+    ops: Vec<Op>,
+    /// The first binding of the scope that is being planned.
+    scope_start: usize,
+    /// How many branches around the current operation may not run.
+    branches: usize,
+    /// The plan covers the condition and the steps as well, and runs until the loop ends.
+    pub(super) is_whole: bool,
+    /// What the constants in the body take if all of them exist at the same time.
+    constant_bytes: usize,
+    /// An operation can fail, and then the iteration is undone.
+    can_fail: bool,
+    /// The registers at the start of the iteration, if it can fail.
+    saved: Vec<f64>,
+}
+
+impl<'a> NumericLoop<'a> {
+    pub(super) fn prepare(
+        ctx: &mut ExecCtx,
+        cond: Option<&'a Expr>,
+        steps: &'a [Expr],
+        body: &'a [Stmt],
+    ) -> Option<Self> {
+        // Keep the planning work bounded, and turn down most other loops without any
+        if body.len() > MAX_STATEMENTS
+            || !body.iter().all(|stmt| only_calculates(stmt, 0))
+            || ctx.pass.eval_depth + 4 * MAX_DEPTH >= MAX_EVAL_DEPTH
+        {
+            return None;
+        }
+        if cond.is_none_or(|c| is_calculation(c, 0)) && steps.iter().all(is_assignment) {
+            let mut plan = Self::new(true);
+            match plan.whole_loop(ctx, cond, steps, body) {
+                Ok(()) => return plan.finish(),
+                Err(Misfit::Body) => return None,
+                Err(Misfit::Control) => {}
+            }
+        }
+        let mut plan = Self::new(false);
+        plan.statements(ctx, body, 0)?;
+        plan.finish()
+    }
+
+    fn new(is_whole: bool) -> Self {
+        Self {
+            bindings: Vec::with_capacity(8),
+            registers: Vec::with_capacity(32),
+            ops: Vec::with_capacity(32),
+            scope_start: 0,
+            branches: 0,
+            is_whole,
+            constant_bytes: 0,
+            can_fail: false,
+            saved: Vec::new(),
+        }
+    }
+
+    fn whole_loop(
+        &mut self,
+        ctx: &mut ExecCtx,
+        cond: Option<&'a Expr>,
+        steps: &'a [Expr],
+        body: &'a [Stmt],
+    ) -> Result<(), Misfit> {
+        self.ops.push(Op::Begin);
+        let exit = cond
+            .map(|cond| self.condition(ctx, cond, 0).ok_or(Misfit::Control))
+            .transpose()?;
+        self.ops.push(Op::Enter);
+        self.statements(ctx, body, 0).ok_or(Misfit::Body)?;
+        steps
+            .iter()
+            .try_for_each(|step| self.assignment(ctx, step))
+            .ok_or(Misfit::Control)?;
+        self.ops.push(Op::Jump(0));
+        if let Some(exit) = exit {
+            self.land(exit);
+        }
+        Ok(())
+    }
+
+    fn finish(mut self) -> Option<Self> {
+        self.ops.push(Op::End);
+        (self.ops.len() <= MAX_OPS).then_some(self)
+    }
+
+    /// The statements of one scope.
+    fn statements(&mut self, ctx: &mut ExecCtx, body: &'a [Stmt], depth: usize) -> Option<()> {
+        if depth > MAX_DEPTH {
+            return None;
+        }
+        let outer_start = std::mem::replace(&mut self.scope_start, self.bindings.len());
+        for stmt in body {
+            if self.ops.len() > MAX_OPS {
+                return None;
+            }
+            match &stmt.kind {
+                StmtKind::ConstDecl {
+                    name,
+                    root: false,
+                    value,
+                } => self.declare(ctx, name, value, false)?,
+                StmtKind::VarDecl {
+                    name,
+                    root: false,
+                    value: Some(value),
+                } => self.declare(ctx, name, value, true)?,
+                StmtKind::Eval { expr } => self.assignment(ctx, expr)?,
+                StmtKind::If {
+                    cond,
+                    then_body,
+                    else_body,
+                } => {
+                    let otherwise = self.condition(ctx, cond, 0)?;
+                    self.branches += 1;
+                    self.ops.push(Op::EnterIf);
+                    self.statements(ctx, then_body, depth + 1)?;
+                    if let Some(body) = else_body {
+                        let end = self.jump(Op::Jump);
+                        self.land(otherwise);
+                        self.ops.push(Op::EnterIf);
+                        self.statements(ctx, body, depth + 1)?;
+                        self.land(end);
+                    } else {
+                        self.land(otherwise);
+                    }
+                    self.branches -= 1;
+                }
+                StmtKind::Return { value: Some(value) } if ctx.pass.function_depth > 0 => {
+                    let result = self.expr(ctx, value, 0)?;
+                    self.ops.push(Op::Return(result.register, result.kind));
+                }
+                _ => return None,
+            }
+        }
+        // Variables from outside stay usable: they are loaded before the loop runs
+        self.bindings[self.scope_start..]
+            .iter_mut()
+            .filter(|b| b.is_local())
+            .for_each(|b| b.visible = false);
+        self.scope_start = outer_start;
+        Some(())
+    }
+
+    fn declare(
+        &mut self,
+        ctx: &mut ExecCtx,
+        name: &'a Name,
+        value: &'a Expr,
+        is_variable: bool,
+    ) -> Option<()> {
+        let value = self.expr(ctx, value, 0)?;
+        // Includes reads before the declaration, which mean another variable
+        if self.find(name).is_some() {
+            return None;
+        }
+        // Such a constant may have to be kept for the next pass
+        if !is_variable
+            && self.bindings[self.scope_start..]
+                .iter()
+                .any(|b| b.name == name)
+        {
+            return None;
+        }
+        if !is_variable {
+            self.constant_bytes += scopes::symbol_bytes(name);
+        }
+        let operand = Operand {
+            register: self.register(0.0)?,
+            kind: value.kind,
+        };
+        self.store(operand.register, value);
+        self.bindings.push(Binding {
+            name,
+            operand,
+            owner: None,
+            is_variable,
+            written: true,
+            visible: true,
+            is_noted: false,
+            was_read: false,
+        });
+        Some(())
+    }
+
+    fn assignment(&mut self, ctx: &mut ExecCtx, expr: &'a Expr) -> Option<()> {
+        let (target, op, value) = match &expr.kind {
+            ExprKind::Assign { op, target, value } => (target, op.binary_op(), Some(value)),
+            ExprKind::IncDec { target, inc, .. } => (
+                target,
+                Some(if *inc { BinaryOp::Add } else { BinaryOp::Sub }),
+                None,
+            ),
+            _ => return None,
+        };
+        let index = self.binding(ctx, target)?;
+        let binding = &mut self.bindings[index];
+        if !binding.is_variable {
+            return None;
+        }
+        binding.written = true;
+        let old = binding.operand;
+        let mut new = match value {
+            Some(value) => self.expr(ctx, value, 0)?,
+            None => self.literal(1.0, Kind::Number)?,
+        };
+        if let Some(op) = op {
+            new = self.binary(op, old, new)?;
+        }
+        if new.kind != old.kind {
+            return None;
+        }
+        self.store(old.register, new);
+        Some(())
+    }
+
+    fn find(&self, name: &Name) -> Option<usize> {
+        self.bindings
+            .iter()
+            .position(|b| b.visible && b.name == name)
+    }
+
+    /// The binding of a variable, constant or label that has its value now.
+    fn binding(&mut self, ctx: &mut ExecCtx, expr: &'a Expr) -> Option<usize> {
+        let ExprKind::Ident { name, root: false } = &expr.kind else {
+            return None;
+        };
+        if let Some(index) = self.find(name) {
+            self.note(index);
+            return Some(index);
+        }
+        let (owner, kind, value) = ctx.scope_chain(false).find_map(|id| {
+            let scope = &ctx.names.scopes[id];
+            if let Some(var) = scope.vars.get(name) {
+                return Some(Kind::of(&var.value).map(|(kind, n)| (Some(id), kind, n)));
+            }
+            if let Some(symbol) = scope.symbols.get(name) {
+                // A step outside the plan can declare a variable with the name of a built-in constant
+                let is_known = !symbol.forward
+                    && (symbol.defined_pass == ctx.pass.number
+                        || (symbol.defined_pass == 0 && self.is_whole));
+                return Some(
+                    Kind::of(&symbol.value)
+                        .filter(|_| is_known)
+                        .map(|(kind, n)| (None, kind, n)),
+                );
+            }
+            scope.children.contains_key(name).then_some(None)
+        })??;
+        let register = self.register(value)?;
+        self.bindings.push(Binding {
+            name,
+            operand: Operand { register, kind },
+            owner,
+            is_variable: owner.is_some(),
+            written: false,
+            visible: true,
+            is_noted: false,
+            was_read: false,
+        });
+        let index = self.bindings.len() - 1;
+        self.note(index);
+        Some(index)
+    }
+
+    /// A lookup can make a constant that is defined later visible to the next pass. The first
+    /// iterations have run without a plan, and that covers all lookups except those in branches.
+    fn note(&mut self, index: usize) {
+        let binding = &mut self.bindings[index];
+        if binding.is_noted {
+            return;
+        }
+        if self.branches == 0 {
+            binding.is_noted = true;
+        } else {
+            self.ops.push(Op::Note(index as u16));
+        }
+    }
+
+    fn register(&mut self, value: f64) -> Option<Register> {
+        let index = Register::try_from(self.registers.len()).ok()?;
+        self.registers.push(value);
+        Some(index)
+    }
+
+    fn literal(&mut self, value: f64, kind: Kind) -> Option<Operand> {
+        let register = self.register(value)?;
+        Some(Operand { register, kind })
+    }
+
+    /// Put `value` in the register `to`.
+    fn store(&mut self, to: Register, value: Operand) {
+        // An operation that has just calculated the value can store it right there, unless that
+        // was an assignment. The value of `&&`, `||` and `?:` has several sources.
+        let is_variable = self
+            .bindings
+            .iter()
+            .any(|b| b.operand.register == value.register);
+        match self.ops.last_mut() {
+            Some(
+                Op::Binary(_, result, ..)
+                | Op::Modulo(result, ..)
+                | Op::Math(_, result, ..)
+                | Op::Negate(result, _)
+                | Op::HighByte(result, _),
+            ) if *result == value.register && !is_variable => *result = to,
+            _ => self.ops.push(Op::Copy(to, value.register)),
+        }
+    }
+
+    /// Add a jump whose target `land` fills in.
+    fn jump(&mut self, op: impl FnOnce(u16) -> Op) -> usize {
+        self.ops.push(op(0));
+        self.ops.len() - 1
+    }
+
+    /// Let the jump go to the next operation.
+    fn land(&mut self, jump: usize) {
+        // Too long a plan is dropped in the end
+        let here = self.ops.len() as u16;
+        if let Op::Jump(to) | Op::JumpUnless(_, to) | Op::JumpIf(_, to) = &mut self.ops[jump] {
+            *to = here;
+        }
+    }
+
+    /// Jump away if the condition does not hold.
+    fn condition(&mut self, ctx: &mut ExecCtx, expr: &'a Expr, depth: usize) -> Option<usize> {
+        let value = self.expr(ctx, expr, depth)?;
+        let truth = self.truth(ctx, value)?;
+        Some(self.jump(|to| Op::JumpUnless(truth.register, to)))
+    }
+
+    fn truth(&mut self, ctx: &ExecCtx, value: Operand) -> Option<Operand> {
+        match value.kind {
+            Kind::Bool => Some(value),
+            Kind::Number if ctx.strict_kickass => None,
+            Kind::Number => {
+                let zero = self.literal(0.0, Kind::Number)?;
+                self.binary(BinaryOp::Ne, value, zero)
+            }
+        }
+    }
+
+    fn binary(&mut self, op: BinaryOp, a: Operand, b: Operand) -> Option<Operand> {
+        use BinaryOp::*;
+        let kind = match op {
+            Eq | Ne if a.kind == b.kind => Kind::Bool,
+            _ if a.kind != Kind::Number || b.kind != Kind::Number => return None,
+            Lt | Le | Gt | Ge => Kind::Bool,
+            Add | Sub | Mul | Div | Mod | Shl | Shr | BitAnd | BitOr | BitXor => Kind::Number,
+            Eq | Ne | LogAnd | LogOr => return None,
+        };
+        let register = self.register(0.0)?;
+        self.ops.push(if op == Mod {
+            self.can_fail = true;
+            Op::Modulo(register, a.register, b.register)
+        } else {
+            Op::Binary(op, register, a.register, b.register)
+        });
+        Some(Operand { register, kind })
+    }
+
+    fn expr(&mut self, ctx: &mut ExecCtx, expr: &'a Expr, depth: usize) -> Option<Operand> {
+        if depth > MAX_DEPTH || self.ops.len() > MAX_OPS {
+            return None;
+        }
+        let depth = depth + 1;
+        match &expr.kind {
+            ExprKind::Int(n) => self.literal(*n as f64, Kind::Number),
+            ExprKind::Float(n) => self.literal(*n, Kind::Number),
+            ExprKind::Bool(b) => self.literal(f64::from(u8::from(*b)), Kind::Bool),
+            ExprKind::Ident { .. } => self
+                .binding(ctx, expr)
+                .map(|index| self.bindings[index].operand),
+            ExprKind::Unary { op, expr: inner } => {
+                let value = self.expr(ctx, inner, depth)?;
+                self.unary(ctx, *op, value)
+            }
+            ExprKind::Binary { op, left, right }
+                if matches!(op, BinaryOp::LogAnd | BinaryOp::LogOr) =>
+            {
+                let result = self.literal(0.0, Kind::Bool)?;
+                let left = self.expr(ctx, left, depth)?;
+                let left = self.truth(ctx, left)?;
+                self.ops.push(Op::Copy(result.register, left.register));
+                let end = self.jump(|to| match op {
+                    BinaryOp::LogAnd => Op::JumpUnless(result.register, to),
+                    _ => Op::JumpIf(result.register, to),
+                });
+                self.branches += 1;
+                let right = self.expr(ctx, right, depth)?;
+                self.branches -= 1;
+                let right = self.truth(ctx, right)?;
+                self.ops.push(Op::Copy(result.register, right.register));
+                self.land(end);
+                Some(result)
+            }
+            ExprKind::Binary { op, left, right } => {
+                let left = self.expr(ctx, left, depth)?;
+                let right = self.expr(ctx, right, depth)?;
+                self.binary(*op, left, right)
+            }
+            ExprKind::Ternary {
+                cond,
+                then_expr,
+                else_expr,
+            } => {
+                let register = self.register(0.0)?;
+                let otherwise = self.condition(ctx, cond, depth)?;
+                self.branches += 1;
+                let first = self.expr(ctx, then_expr, depth)?;
+                self.ops.push(Op::Copy(register, first.register));
+                let end = self.jump(Op::Jump);
+                self.land(otherwise);
+                let second = self.expr(ctx, else_expr, depth)?;
+                self.branches -= 1;
+                self.ops.push(Op::Copy(register, second.register));
+                self.land(end);
+                let kind = first.kind;
+                (kind == second.kind).then_some(Operand { register, kind })
+            }
+            ExprKind::Call { callee, args } => self.call(ctx, callee, args, depth),
+            _ => None,
+        }
+    }
+
+    fn unary(&mut self, ctx: &ExecCtx, op: UnaryOp, value: Operand) -> Option<Operand> {
+        if op == UnaryOp::LogNot {
+            let value = self.truth(ctx, value)?;
+            let no = self.literal(0.0, Kind::Bool)?;
+            return self.binary(BinaryOp::Eq, value, no);
+        }
+        if value.kind != Kind::Number {
+            return None;
+        }
+        let (op, other) = match op {
+            UnaryOp::Pos => return Some(value),
+            UnaryOp::Neg | UnaryOp::HighByte => {
+                let register = self.register(0.0)?;
+                self.ops.push(if op == UnaryOp::Neg {
+                    Op::Negate(register, value.register)
+                } else {
+                    Op::HighByte(register, value.register)
+                });
+                let kind = Kind::Number;
+                return Some(Operand { register, kind });
+            }
+            UnaryOp::BitNot => (BinaryOp::BitXor, -1.0),
+            UnaryOp::LowByte => (BinaryOp::BitAnd, 255.0),
+            UnaryOp::LogNot => return None,
+        };
+        let other = self.literal(other, Kind::Number)?;
+        self.binary(op, value, other)
+    }
+
+    fn call(
+        &mut self,
+        ctx: &mut ExecCtx,
+        callee: &'a Expr,
+        args: &'a [Expr],
+        depth: usize,
+    ) -> Option<Operand> {
+        let ExprKind::Ident { name, root: false } = &callee.kind else {
+            return None;
+        };
+        let function = ctx.visible_math_function(name, args.len())?;
+        let mut operands = [0; 2];
+        for (arg, operand) in args.iter().zip(&mut operands) {
+            let value = self.expr(ctx, arg, depth)?;
+            if value.kind != Kind::Number {
+                return None;
+            }
+            *operand = value.register;
+        }
+        match function {
+            MathFunction::Random => return None,
+            MathFunction::Mod => self.can_fail = true,
+            _ => {}
+        }
+        let register = self.register(0.0)?;
+        self.ops
+            .push(Op::Math(function, register, operands[0], operands[1]));
+        Some(Operand {
+            register,
+            kind: Kind::Number,
+        })
+    }
+
+    /// Run the whole loop, or the body once. `iterations` counts those of this loop so far.
+    pub(super) fn run(&mut self, ctx: &mut ExecCtx, iterations: &mut usize) -> Outcome {
+        // The plan makes no scopes or symbols, so near a limit it could run where they don't fit
+        if ctx.names.scopes.count() + 2 * MAX_DEPTH >= MAX_SCOPES
+            || !ctx.budget.has_memory_for(self.constant_bytes)
+        {
+            return Outcome::Skipped;
+        }
+        // Condition and steps outside the plan may have changed anything. Bail out before any
+        // writes if a variable got another type or depends on a later definition.
+        for binding in &self.bindings {
+            if let Some(id) = binding.owner {
+                let value = ctx.names.scopes[id]
+                    .vars
+                    .get(binding.name)
+                    .filter(|var| !var.forward)
+                    .and_then(|var| Kind::of(&var.value));
+                match value {
+                    Some((kind, n)) if kind == binding.operand.kind => {
+                        self.registers[usize::from(binding.operand.register)] = n;
+                    }
+                    _ => return Outcome::Skipped,
+                }
+            }
+        }
+        let limit = ctx
+            .budget
+            .iterations_left()
+            .min(MAX_LOOP_ITERATIONS.saturating_sub(*iterations));
+        let keeps_scopes = ctx.names.transient_base.is_none();
+        let first_scope = ctx.pass.anon_scope_seq;
+        // Bindings of the previous pass at this position must be kept
+        let is_kept = |ctx: &ExecCtx, scopes: usize| {
+            keeps_scopes
+                && ctx
+                    .names
+                    .anon_scopes
+                    .contains_key(&(ctx.names.current_scope, first_scope + scopes + 1))
+        };
+        // Count anonymous scopes, so that later ones get the same number in every pass
+        let (mut entered, mut scopes) = (0, 0);
+        if !self.is_whole {
+            if is_kept(ctx, 0) {
+                return Outcome::Skipped;
+            }
+            scopes = 1;
+            self.save();
+        }
+        let mut before = (0, 0);
+        let mut next = 0;
+        let mut returned = None;
+        let outcome = loop {
+            let op = self.ops[next];
+            next += 1;
+            let registers = &mut self.registers[..];
+            let get = |registers: &[f64], r: Register| registers[usize::from(r)];
+            match op {
+                Op::Binary(op, to, a, b) => {
+                    registers[usize::from(to)] =
+                        number_op(op, get(registers, a), get(registers, b));
+                }
+                Op::Modulo(to, a, b) => {
+                    let divisor = get(registers, b);
+                    if divisor == 0.0 {
+                        break Outcome::GaveUp;
+                    }
+                    registers[usize::from(to)] =
+                        number_op(BinaryOp::Mod, get(registers, a), divisor);
+                }
+                Op::Math(function, to, a, b) => {
+                    let result = pure_math(function, get(registers, a), get(registers, b));
+                    let Some(result) = result else {
+                        break Outcome::GaveUp;
+                    };
+                    registers[usize::from(to)] = result;
+                }
+                Op::Negate(to, from) => registers[usize::from(to)] = -get(registers, from),
+                Op::HighByte(to, from) => {
+                    // In one step: a shifted value can have more digits than a register holds
+                    let byte = (get(registers, from) as i64 >> 8) & 255;
+                    registers[usize::from(to)] = byte as f64;
+                }
+                Op::Copy(to, from) => registers[usize::from(to)] = get(registers, from),
+                Op::Jump(to) => next = usize::from(to),
+                Op::JumpUnless(value, to) => {
+                    if get(registers, value) == 0.0 {
+                        next = usize::from(to);
+                    }
+                }
+                Op::JumpIf(value, to) => {
+                    if get(registers, value) != 0.0 {
+                        next = usize::from(to);
+                    }
+                }
+                Op::Begin => {
+                    if entered == limit || is_kept(ctx, scopes) {
+                        break Outcome::Skipped;
+                    }
+                    before = (entered, scopes);
+                    self.save();
+                }
+                Op::Enter => {
+                    entered += 1;
+                    scopes += 1;
+                }
+                Op::EnterIf => scopes += 1,
+                Op::Note(index) => self.bindings[usize::from(index)].was_read = true,
+                Op::Return(value, kind) => {
+                    returned = Some(kind.value(get(registers, value)));
+                    break Outcome::Finished;
+                }
+                Op::End => break Outcome::Finished,
+            }
+        };
+        if outcome == Outcome::GaveUp {
+            (entered, scopes) = before;
+            self.registers.copy_from_slice(&self.saved);
+        }
+        for binding in self.bindings.iter().filter(|b| b.written) {
+            if let Some(var) = binding
+                .owner
+                .and_then(|id| ctx.names.scopes[id].vars.get_mut(binding.name))
+            {
+                let Operand { register, kind } = binding.operand;
+                var.value = kind.value(self.registers[usize::from(register)]);
+            }
+        }
+        for binding in self.bindings.iter_mut().filter(|b| b.was_read) {
+            binding.was_read = false;
+            ctx.note_lookup(binding.name, false);
+        }
+        ctx.budget.add_iterations(entered);
+        *iterations += entered;
+        if keeps_scopes {
+            ctx.pass.anon_scope_seq += scopes;
+        }
+        if returned.is_some() {
+            ctx.pass.return_value = returned;
+        }
+        outcome
+    }
+
+    fn save(&mut self) {
+        if self.can_fail {
+            self.saved.clear();
+            self.saved.extend_from_slice(&self.registers);
+        }
+    }
+}
+
+impl Binding<'_> {
+    /// Declared in the loop body.
+    fn is_local(&self) -> bool {
+        self.owner.is_none() && self.written
+    }
+}

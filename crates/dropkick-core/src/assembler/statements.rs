@@ -1,4 +1,5 @@
 use super::calls::CallLabel;
+use super::numeric_loop::{self, NumericLoop, Outcome};
 use super::parameters::ParameterContext;
 use super::*;
 
@@ -508,6 +509,13 @@ impl<'a> ExecCtx<'a> {
         let mut iterations = 0usize;
         let mut plan = None;
         while !self.stop_running() {
+            if let Some(whole) = plan.as_mut().filter(|p: &&mut NumericLoop| p.is_whole) {
+                match whole.run(self, &mut iterations) {
+                    Outcome::Finished => break,
+                    Outcome::Skipped => {}
+                    Outcome::GaveUp => plan = None,
+                }
+            }
             self.lines.next_iteration();
             match cond.map_or(Some(true), |c| self.condition(c, true)) {
                 Some(true) => {}
@@ -529,14 +537,14 @@ impl<'a> ExecCtx<'a> {
             if self.stop_running() {
                 break;
             }
-            // Avoid preparing a numeric plan for short loops.
-            if iterations == 16 {
-                plan = loop_body::LoopBody::prepare(self, body);
+            if iterations == numeric_loop::ITERATIONS_BEFORE_PLAN {
+                plan = NumericLoop::prepare(self, cond, steps, body);
             }
-            if plan.as_mut().is_some_and(|p| p.run(self)) {
-                // Keep subsequent anonymous labels at the same pass-relative index.
-                self.pass.anon_scope_seq += 1;
-            } else {
+            let has_run = plan
+                .as_mut()
+                .filter(|p| !p.is_whole)
+                .is_some_and(|p| p.run(self, &mut 0) == Outcome::Finished);
+            if !has_run {
                 self.in_anon_scope(loop_scope, true, |ctx| ctx.exec_stmts(body));
             }
             if self.stop_running() {

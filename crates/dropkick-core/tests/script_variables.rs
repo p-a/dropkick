@@ -245,3 +245,102 @@ fn programs_with_many_names_stay_separate() {
         );
     }
 }
+
+#[test]
+fn number_loops_stop_at_the_iteration_limits() {
+    let count =
+        |n: usize| format!(".var s=0\n.for (var i=0;i<{n};i++) {{ .eval s=s+1 }}\n.byte s/10000\n");
+    assert_eq!(code(&count(1_000_000)), [100]);
+    let found = errors(&count(1_000_001));
+    assert!(
+        found[0].contains("runs more than 1000000 iterations"),
+        "{found:?}"
+    );
+    // The limit of a whole pass counts the iterations of all loops
+    let found = errors(&format!(
+        ".function f() {{\n{}\n.return s }}\n.for (var i=0;i<51;i++) .eval f()",
+        count(1_000_000).replace(".byte s/10000", "")
+    ));
+    assert!(found[0].contains("loop iterations and calls"), "{found:?}");
+}
+
+/// An error in the middle of an iteration leaves the loop as if nothing had been calculated ahead.
+#[test]
+fn number_loops_report_errors_where_they_happen() {
+    let source = r#"
+        .var n=0
+        .asserterror "zero", {
+            .for (var i=9;i>=0;i--) {
+                .eval n++
+                .var rest=mod(7,i)
+                .eval n=n+10
+            }
+        }
+        .byte n"#;
+    assert_eq!(code(source), [110]);
+    // One iteration depends on a later label, and gets its value from the previous pass
+    let source =
+        ".var a=0\nnop\n.for (var i=0;i<9;i++) .eval a=a+(i==7 ? later : 1)\nlater: .byte a";
+    assert_eq!(code(source), [0xea, 9]);
+    let source = source.replace("later : 1", "later*3 : 1");
+    assert_eq!(code(&source), [0xea, 11]);
+}
+
+#[test]
+fn number_loops_use_what_the_program_defines() {
+    assert_eq!(
+        code(
+            r#"
+            .function floor(x) { .return 7 }
+            .const N=6
+            .var s=0
+            .for (var i=0;i<N;i++) .eval s=s+floor(0.5)
+            .namespace n {
+                .const N=8
+                .var s=1
+                .for (var i=0;i<N;i++) .eval s=s*2-(s>100 ? s : 0)
+                .byte s
+            }
+            .byte s"#
+        ),
+        [128, 42]
+    );
+}
+
+/// The scope of a constant is kept if its name was looked up before, also in a branch that only
+/// runs after the loop has got a plan, and for another variable of that name.
+#[test]
+fn number_loops_keep_the_same_scopes() {
+    let source = r#"
+        .encoding "ascii"
+        {
+            .for (var i=0;i<8;i++) {
+                .if (i==6) { .var x=1
+                    .eval x++ }
+            }
+            .const x=42
+        }
+        .namespace after {}
+        .text ""+after"#;
+    let unplanned = source.replace(".eval x++", ".eval x++\n.eval \"\"");
+    assert_eq!(code(source), b"<scope:2>");
+    assert_eq!(code(&unplanned), b"<scope:2>");
+}
+
+/// Only the seventh iteration needs more scopes than there is room for.
+#[test]
+fn number_loops_stop_at_the_scope_limit() {
+    let source = |scopes: usize| {
+        format!(
+            ".for (var k=0;k<{scopes};k++) {{\n.namespace n {{}}\n}}
+            .var s=0
+            .for (var i=0;i<8;i++) {{
+                .if (i==6) {{ .if (true) {{ .if (true) {{ .eval s++ }} }} }}
+            }}
+            .byte s"
+        )
+    };
+    assert_eq!(code(&source(249_000)), [1]);
+    let found = errors(&source(249_997));
+    assert!(found[0].contains("label scopes"), "{found:?}");
+}
