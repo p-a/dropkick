@@ -4,6 +4,7 @@
 use super::budget::ResourceBudget;
 use super::stdlib::MathFunction;
 use super::*;
+use crate::name::IdMap;
 
 pub(super) struct ContainerCheck {
     pub(super) scope: ScopeId,
@@ -90,6 +91,8 @@ pub(super) struct PassState {
     pub(super) aborted: bool,
     /// Active macro, pseudocommand and script function calls, outermost first.
     pub(super) call_sites: Vec<SourceSpan>,
+    /// By the address of its statement in the program, which is the same during the whole build.
+    pub(super) loops: IdMap<usize, numeric_loop::KnownLoop>,
     pub(super) function_depth: usize,
     pub(super) eval_depth: usize,
     /// Inside `.asserterror`, where `.error` stops the block in every pass.

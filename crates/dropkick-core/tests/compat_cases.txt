@@ -4650,3 +4650,53 @@ lda v+1
 .for (var i=0;i<6;i++) .eval pal.set(i,i+pal.get(6).r)
 .for (var i=0;i<6;i++) .byte pal.get(i)
 --> prg: 00100505050505050202bf06414243444546
+
+=== short_loops_that_run_often
+*=$1000
+.struct Cell {color,mask}
+.var out=List()
+.function row(cell,from) {
+  .var bits=0
+  .for (var i=0;i<8;i++) {
+    .var c=mod(from+i*3,5)
+    .if (c==cell.color || [c==1 && cell.mask]) .eval bits=bits | [1 << [7-i]]
+  }
+  .return bits
+}
+.for (var y=0;y<4;y++) {
+  .const offset=y*7
+  .var table=List().add(y,y*2,y*3,1,2,3)
+  .for (var x=0;x<3;x++) {
+    .var sum=x
+    .for (var i=0;i<6;i++) {
+      .const left=table.get(i)+offset
+      .eval sum+=left
+      .if (sum>100) .eval sum-=x
+    }
+    .eval out.add(sum)
+  }
+  .eval out.add(row(Cell(y,y>1),y*3))
+}
+.for (var i=0;i<out.size();i++) .byte out.get(i)
+.var step=2
+.var total=0
+.namespace inner {
+  .function add(n) {
+    .var sum=0
+    .for (var i=0;i<n;i++) .eval sum+=step+scale(i)
+    .return sum
+  }
+  .byte add(6), add(7), add(3)
+  .eval step=10.5
+  .byte add(6), add(7), add(0)
+}
+.function scale(n) { .return n }
+.macro Count(n) {
+  .for (var i=0;i<n;i++) .eval total=total+i
+  .byte total
+}
+Count(5)
+Count(3)
+.eval total=0.5
+Count(6)
+--> prg: 00100607088436373842666666a5969492181b23094e5e000a0d0f

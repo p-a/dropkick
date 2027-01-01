@@ -1,5 +1,5 @@
 use super::calls::CallLabel;
-use super::numeric_loop::{self, NumericLoop, Outcome};
+use super::numeric_loop::Planner;
 use super::parameters::ParameterContext;
 use super::*;
 
@@ -533,14 +533,11 @@ impl<'a> ExecCtx<'a> {
         let loop_scope = self.names.current_scope;
         let outer_iteration = self.lines.iteration;
         let mut iterations = 0usize;
-        let mut plan = None;
+        let mut planner = Planner::new(self, span);
         while !self.stop_running() {
-            if let Some(whole) = plan.as_mut().filter(|p: &&mut NumericLoop| p.is_whole) {
-                match whole.run(self, &mut iterations) {
-                    Outcome::Finished => break,
-                    Outcome::Skipped => {}
-                    Outcome::GaveUp => plan = None,
-                }
+            planner.prepare(self, cond, steps, body);
+            if planner.run_loop(self, &mut iterations) {
+                break;
             }
             self.lines.next_iteration();
             match cond.map_or(Some(true), |c| self.condition(c, true)) {
@@ -563,14 +560,7 @@ impl<'a> ExecCtx<'a> {
             if self.stop_running() {
                 break;
             }
-            if iterations == numeric_loop::ITERATIONS_BEFORE_PLAN {
-                plan = NumericLoop::prepare(self, cond, steps, body);
-            }
-            let has_run = plan
-                .as_mut()
-                .filter(|p| !p.is_whole)
-                .is_some_and(|p| p.run(self, &mut 0) == Outcome::Finished);
-            if !has_run {
+            if !planner.run_body(self) {
                 self.in_anon_scope(loop_scope, true, |ctx| ctx.exec_stmts(body));
             }
             if self.stop_running() {
@@ -580,6 +570,7 @@ impl<'a> ExecCtx<'a> {
                 self.eval_expr(step);
             }
         }
+        planner.keep(self);
         self.lines.iteration = outer_iteration;
     }
 

@@ -162,11 +162,18 @@ impl Hasher for IdHasher {
         unreachable!("a name hashes only its id")
     }
 
+    fn write_usize(&mut self, id: usize) {
+        // The lowest bits of an address are always 0
+        self.0 = (id as u64 >> 3).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    }
+
     fn write_u32(&mut self, id: u32) {
         self.0 = u64::from(id).wrapping_mul(0x9e37_79b9_7f4a_7c15);
     }
 }
 
+/// For keys that are spread like the ids of names, such as addresses.
+pub(crate) type IdMap<K, V> = HashMap<K, V, BuildHasherDefault<IdHasher>>;
 pub(crate) type NameMap<V> = HashMap<Name, V, BuildHasherDefault<IdHasher>>;
 
 #[cfg(test)]

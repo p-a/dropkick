@@ -73,22 +73,29 @@ used by KickAssembler's `Hashtable.keys()`.
 
 ## Numeric loops
 
-After a few iterations, `exec_loop` asks `numeric_loop.rs` for a plan. If the
-loop only calculates with numbers and booleans, the plan runs it on registers
-instead of evaluating its statements. Variables are loaded before and stored
-after the run. A variable without a value can only be read where every way
-there has assigned it. Pictures and the fields of structs are read where they
-are; a plan never changes a struct. Lists are changed right away, with an undo
-log for the iteration. A call of a function that only does the same and always
-returns a value becomes part of the plan, with its names looked up where it is
-defined. Such a function can change lists and its own variables, but no others.
-A plan never reports errors. When an operation fails, a variable is not a
-number any more or a limit is reached, it restores the start of that iteration
-and `exec_loop` runs it normally. New operations must therefore give the same
-result as the evaluator; share the code, as `number_op` and `pure_math` do. A
-plan still counts iterations, calls and anonymous scopes, because limits and
-the scopes of later labels depend on them. It also adds the same steps to the
-path of the pass, which tells whether two passes did the same.
+After a few iterations, also of several runs together, `exec_loop` asks
+`numeric_loop.rs` for a plan. If the loop only calculates with numbers and
+booleans, the plan runs it on registers instead of evaluating its statements.
+Variables are loaded before and stored after the run. A variable without a
+value can only be read where every way there has assigned it. Pictures and the
+fields of structs are read where they are; a plan never changes a struct. Lists
+are changed right away, with an undo log for the iteration. A call of a
+function that only does the same and always returns a value becomes part of the
+plan, with its names looked up where it is defined. Such a function can change
+lists and its own variables, but no others. A plan never reports errors. When
+an operation fails, a variable is not a number any more or a limit is reached,
+it restores the start of that iteration and `exec_loop` runs it normally. New
+operations must therefore give the same result as the evaluator; share the
+code, as `number_op` and `pure_math` do. A plan still counts iterations, calls
+and anonymous scopes, because limits and the scopes of later labels depend on
+them. It also adds the same steps to the path of the pass, which tells whether
+two passes did the same. The plan is kept for the next time that the same
+statement runs in the pass. Then it starts with the first iteration, if
+`rebind` finds that every name still means the same: add a `Use` for whatever
+else a plan looks up. Variables may be in another scope and have another value,
+but not another type. A plan for the body alone is checked before each
+iteration, as the condition and the steps can define names. A plan that is kept
+holds no lists or structs, because those count as memory.
 
 ## Short ways in the evaluator
 

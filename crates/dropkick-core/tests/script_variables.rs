@@ -657,6 +657,166 @@ fn a_name_can_get_another_meaning_half_way() {
     assert_eq!(code(source), [2, 3, 3, 3, 6, 51, 4, 3, 5]);
 }
 
+/// The same loop runs again and again, while the names in it get other meanings.
+#[test]
+fn a_loop_that_runs_again_sees_new_definitions() {
+    let source = |before: &str, body: &str, change: &str| {
+        format!(
+            ".struct P {{a,b}}
+            .struct Q {{b,a}}
+            .var k=2
+            .var s=P(1,2)
+            .var l=List().add(1,2,3)
+            .function f(q) {{ .return q+1 }}
+            {before}
+            .namespace inner {{
+                .function sum(n) {{
+                    .var t=0
+                    .for (var i=0;i<n;i++) {{ {body} }}
+                    .return t
+                }}
+                .byte sum(6), sum(3)
+                {change}
+                .byte sum(6), sum(3)
+            }}"
+        )
+    };
+    for (body, change, result) in [
+        // The second pass knows constants, labels, scopes and functions before their definition
+        (".eval t+=k", ".var k=3", [12, 6, 18, 9]),
+        (".eval t+=k", ".const k=3", [18, 9, 18, 9]),
+        (".eval t+=k", ".label k=3", [18, 9, 18, 9]),
+        (".eval t+=k", ".eval k=0.5", [12, 6, 3, 1]),
+        (".eval t+=k==2 ? 1 : 0", ".eval k=true", [6, 3, 0, 0]),
+        (
+            ".eval t+=l.get(1)",
+            ".eval l=List().add(4,5)",
+            [12, 6, 30, 15],
+        ),
+        (
+            ".eval t+=l.get(1)",
+            ".eval l.set(1,true)\n.eval l=List().add(4,5)",
+            [12, 6, 30, 15],
+        ),
+        // Fields in another order, and a scope of that name
+        (".eval t+=s.a", ".eval s=P(5,6)", [6, 3, 30, 15]),
+        (".eval t+=s.a", ".eval s=Q(5,6)", [6, 3, 36, 18]),
+        (
+            ".eval t+=s.a",
+            ".namespace s { .label a=7 }",
+            [42, 21, 42, 21],
+        ),
+        // Functions
+        (
+            ".eval t+=f(i)",
+            ".function f(q) { .return q+2 }",
+            [27, 9, 27, 9],
+        ),
+        (
+            ".eval t+=f(i)",
+            ".function f(a,b) { .return 0 }",
+            [21, 6, 21, 6],
+        ),
+        (
+            ".eval t+=abs(1)",
+            ".function abs(q) { .return 4 }",
+            [24, 12, 24, 12],
+        ),
+        (
+            ".eval t+=mod(i,2)",
+            ".function mod(a,b) { .return b }",
+            [12, 6, 12, 6],
+        ),
+        // The same name in the loop and in a function that it calls
+        (".eval t+=g(1)+k", ".var k=3", [30, 15, 36, 18]),
+    ] {
+        let before = ".function g(q) { .return q+k }";
+        assert_eq!(
+            code(&source(before, body, change)),
+            result,
+            "{body} {change}"
+        );
+    }
+    // Everything is new in each iteration of the outer loop
+    let renewed = "
+        .for (var j=0;j<4;j++) {
+            .const k=j
+            .var t=j>2 ? 0.5 : 0
+            .function f(q) { .return q+k }
+            s: { .label a=j*2 }
+            .for (var i=0;i<6;i++) .eval t+=f(i)+s.a
+            .byte t*2
+        }";
+    assert_eq!(code(renewed), [30, 66, 102, 139]);
+    // A struct with the name of a math function
+    let replaced = source("", ".eval t+=mod(i,2)", ".struct mod {a,b}");
+    assert!(run(&replaced).has_errors());
+}
+
+/// A condition that calls a function can define a name that the body uses.
+#[test]
+fn a_loop_condition_can_define_names() {
+    let source = |when: &str, runs: &str| {
+        format!(
+            ".var k=1
+            .function check(i,n) {{
+                .if ({when}) {{
+                    .filenamespace inner
+                    .var k=9
+                }}
+                .return i<n
+            }}
+            .namespace inner {{
+                .function sum(n) {{
+                    .var s=0
+                    .for (var i=0;check(i,n);i++) .eval s+=k
+                    .return s
+                }}
+                .byte {runs}
+            }}"
+        )
+    };
+    // Between two runs of the loop, and during one
+    assert_eq!(code(&source("n==1 && i==0", "sum(5), sum(1)")), [5, 9]);
+    assert_eq!(code(&source("i==6", "sum(5), sum(9)")), [5, 33]);
+}
+
+/// What a loop has used is not kept in memory for the next time.
+#[test]
+fn loops_that_may_run_again_do_not_use_memory() {
+    let once = "
+        .eval l=List().add(s+n)
+        .for (var i=0; i<5; i++) .eval n+=l.size()";
+    let source = format!(
+        "{}{}{}",
+        ".var s=\"xxxxxxxxxxxxxxxx\"
+        .for (var i=0; i<19; i++) .eval s=s+s
+        .var n=0
+        .var l=List()",
+        once.repeat(50),
+        "
+        .byte n"
+    );
+    assert_eq!(code(&source), [250]);
+}
+
+/// A loop in a function that calls itself runs again before it is over.
+#[test]
+fn a_loop_can_run_again_inside_itself() {
+    let source = "
+        .function f(n) {
+            .var s=n
+            .for (var i=0;i<6;i++) {
+                .eval s=s+i
+                .if (i==5 && n>0) .eval s=s+f(n-1)
+            }
+            .for (var i=0;i<6;i++) .eval s=mod(s+(i==n ? 1 : 0),200)
+            .return s
+        }
+        .byte f(0), f(3), f(1), f(3)";
+    assert_eq!(code(source), [16, 70, 33, 70]);
+}
+
 /// A function that uses more stack for each level than the few that are left unchecked.
 #[test]
 fn deep_recursion_in_every_kind_of_statement() {
