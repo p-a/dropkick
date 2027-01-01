@@ -310,7 +310,7 @@ pub struct StructData {
 }
 
 impl StructData {
-    pub(super) fn fields(&self) -> Ref<'_, Vec<Value>> {
+    pub(crate) fn fields(&self) -> Ref<'_, Vec<Value>> {
         self.fields.borrow()
     }
 
@@ -329,6 +329,10 @@ impl StructData {
     /// The name of the `.struct`.
     pub fn name(&self) -> &Name {
         &self.name
+    }
+
+    pub(crate) fn layout(&self) -> &Rc<StructLayout> {
+        &self.layout
     }
 
     pub(crate) fn names(&self) -> &[Name] {

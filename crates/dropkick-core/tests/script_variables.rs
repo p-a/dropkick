@@ -326,6 +326,49 @@ fn number_loops_read_pictures() {
     assert_eq!(code(outside), [220]);
 }
 
+/// The list changes what it holds after the loop has got a plan.
+#[test]
+fn number_loops_read_any_struct() {
+    let source = |elements: &str| {
+        format!(
+            ".struct A {{x,y}}
+            .struct B {{y,x}}
+            .struct C {{y}}
+            .var l=List().add(A(1,0),A(1,0),A(1,0),A(1,0),A(1,0),{elements})
+            .var s=0
+            .for (var i=0;i<l.size();i++) {{
+                .eval s=s+10
+                .var e=l.get(i)
+                .eval s=s+e.x
+            }}
+            .byte s"
+        )
+    };
+    assert_eq!(code(&source("A(2,0),B(0,3),A(4,0)")), [94]);
+    assert_eq!(code(&source("B(0,3),A(4,0)")), [82]);
+    // A field of the next struct comes from a later label
+    let forward = source("A(later,0),A(1,0)") + "\nlater:";
+    assert_eq!(code(&("*=5\n".to_owned() + &forward)), [76 + 6]);
+    assert_eq!(errors(&source("C(1)")), ["Struct 'C' has no field 'x'"]);
+    assert_eq!(
+        errors(&source("A(true,0)")),
+        ["Cannot apply '+' to number and boolean"]
+    );
+    // A namespace goes before a variable of that name
+    assert_eq!(
+        code(
+            ".struct A {x}
+            .namespace n { .label x=7 }
+            .function f(n) { .return n.x }
+            .var a=A(1)
+            .var s=0
+            .for (var i=0;i<8;i++) .eval s=s+f(a)
+            .byte s"
+        ),
+        [56]
+    );
+}
+
 /// The variable becomes a text in the final pass, so that only that one runs the loop without a
 /// plan. The matrix, which the script fills after its definition, has settled all the same.
 #[test]
