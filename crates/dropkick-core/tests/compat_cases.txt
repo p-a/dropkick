@@ -4615,3 +4615,38 @@ lda v+1
   .eval last=i
 }
 --> prg: 0010050367036864036b
+
+=== struct_fields_in_loops
+*=$1000
+.struct C {r,g,b}
+.struct Pair {a,ok}
+.var pal=List().add(C(0,0,0),C(255,255,255),C(104,55,43),C(131,240,220),C(111,61,134),C(89,205,54),C(65,55,205))
+.function dist(p,q) {
+  .var dr=p.r-q.r
+  .var dg=p.g-q.g
+  .return dr*dr+dg*dg+(p.b-q.b)*(p.b-q.b)
+}
+.function nearest(c,pal) {
+  .var best=dist(c,pal.get(0))
+  .var at=0
+  .for (var i=1;i<pal.size();i++) {
+    .var d=dist(c,pal.get(i))
+    .if (d<best) {
+      .eval best=d
+      .eval at=i
+    }
+  }
+  .return at
+}
+.for (var i=0;i<8;i++) .byte nearest(C(i*30,255-i*20,i*9),pal)
+.var limits=Pair(40,true)
+.var seen=0
+.for (var i=0;i<7;i++) {
+  .var c=pal.get(i)
+  .var other=c
+  .if (limits.ok && c.r>limits.a) .eval seen=seen+pal.get(6-i).g+other.b
+}
+.byte seen&255, seen>>8
+.for (var i=0;i<6;i++) .eval pal.set(i,i+pal.get(6).r)
+.for (var i=0;i<6;i++) .byte pal.get(i)
+--> prg: 00100505050505050202bf06414243444546
