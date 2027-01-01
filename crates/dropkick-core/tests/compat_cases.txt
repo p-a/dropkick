@@ -4582,3 +4582,36 @@ lda v+1
 .for (var i=0;i<l.size();i++) .text l.get(i)
 .text ""+2147483647+(-2147483648)+0+(-1)+1000000
 --> prg: 00100a0b0708096b302d2d366b30306b312d2d356b31316b322d2d346b32326b332d2d336b33336b342d2d326b34346b302d2d316b30356b312d306b31366b322d316b32376b332d326b33386b342d336b34396b302d346b3031306b312d356b313131323134373438333634372d32313437343833363438302d3131303030303030
+
+=== variables_without_a_value_in_loops
+*=$1000
+.var l=List().add(3,1,4,1,5,9,2,6)
+.function pick(v,limit) {
+  .var r
+  .var small;
+  .if (v<limit) {
+    .eval small=true
+    .eval r=v*2
+  } else {
+    .eval small=false
+    .if (v==9) .return 99
+    .eval r=v
+  }
+  .return small ? r : r+100
+}
+.for (var i=0;i<8;i++) {
+  .var idx;
+  .var sign
+  .eval idx=7-i
+  .if (mod(i,2)==0) .eval sign=1
+  else .eval sign=-1
+  .eval idx+=0
+  .eval l.set(idx,pick(l.get(idx),4)+sign)
+}
+.for (var i=0;i<8;i++) .byte l.get(i)
+.for (var i=0;i<6;i++) {
+  .var last
+  .if (i>4) .print "last="+last
+  .eval last=i
+}
+--> prg: 0010050367036864036b
