@@ -56,6 +56,13 @@ const _: () = assert!(std::mem::size_of::<Value>() <= 32);
 const MAX_WALK_DEPTH: usize = 16;
 
 impl Value {
+    /// Drop this value, but keep the memory of a text for the next one.
+    pub(crate) fn recycle(self) {
+        if let Self::String(text) = self {
+            text.recycle();
+        }
+    }
+
     pub fn character(unit: u16, encoding: crate::encoding::TextEncoding) -> Self {
         Self::Character {
             unit,
@@ -88,6 +95,10 @@ impl Value {
             self,
             Self::List(_) | Self::Hashtable(_) | Self::StructInstance(_)
         )
+    }
+
+    fn may_hold_container(&self) -> bool {
+        self.is_container() || matches!(self, Self::CmdArg { .. } | Self::Forward(_))
     }
 
     /// Numeric value. Booleans are not numbers, as in KickAssembler; otherwise

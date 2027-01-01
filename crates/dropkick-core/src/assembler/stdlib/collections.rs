@@ -42,7 +42,7 @@ impl ExecCtx<'_> {
                     );
                 };
                 if op == StructMethod::Set {
-                    fields.set(slot, args[1].clone());
+                    self.containers.set_field(&fields, slot, args[1].clone());
                     Value::Null
                 } else {
                     self.read_element(fields.get(slot))
@@ -166,7 +166,8 @@ impl ExecCtx<'_> {
                     return Value::Unresolved;
                 };
                 map.put_cow(key, value);
-                args.clear();
+                // The map has a copy of the key, so this one must not count any more
+                args.drain(..).for_each(Value::recycle);
                 self.check_memory();
             }
             MapMethod::Put => {

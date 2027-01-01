@@ -464,3 +464,101 @@ fn function_loops_stop_at_the_iteration_limit() {
     let found = errors(&source(499_998));
     assert!(found[0].contains("loop iterations and calls"), "{found:?}");
 }
+
+/// Calls and names are looked up in a short way until the program gives them another meaning.
+#[test]
+fn a_name_can_get_another_meaning_half_way() {
+    let source = "
+        .struct P {a,b}
+        .var s=List()
+        .var p=P(1,2)
+        .for (var i=0;i<3;i++) {
+            .eval s.add(mod(i+7,5), p.a+p.b)
+            .if (i==1) {
+                .function mod(a,b) { .return a+b }
+                .eval s.add(mod(i,5))
+                p: {
+                    .label a=50
+                    .label b=i
+                }
+                .eval s.add(p.a+p.b)
+            }
+            .if (i==2) {
+                .struct mod {x,y}
+                .eval s.add(mod(i,5).y)
+            }
+        }
+        .for (var i=0;i<s.size();i++) .byte s.get(i)";
+    assert_eq!(code(source), [2, 3, 3, 3, 6, 51, 4, 3, 5]);
+}
+
+/// A function that uses more stack for each level than the few that are left unchecked.
+#[test]
+fn deep_recursion_in_every_kind_of_statement() {
+    let source = |body: &str| {
+        format!(
+            ".function f(n) {{
+                .if (n==0) .return 1
+                .var s=0
+                {body}
+                .return s
+            }}
+            .byte f(200)&255"
+        )
+    };
+    let bodies = [
+        ".eval s = s + f(n-1)",
+        ".eval s = s + (s = s + (s = s + f(n-1)))",
+        ".for (var i=0;i<1;i++) { .while (s==0) { .eval s = max(f(n-1), 1) } }",
+        ".eval s = List().add(f(n-1)).get(0)",
+    ];
+    for body in bodies {
+        assert_eq!(code(&source(body)), [1], "{body}");
+    }
+}
+
+/// Which names a scope has looked up decides whether it is kept, so the number of the next one
+/// tells whether `x` was looked up.
+#[test]
+fn the_side_that_logical_operators_skip_is_not_looked_up() {
+    let source = |op: &str| {
+        format!(
+            ".encoding \"ascii\"
+            .var x=4
+            {{
+                .eval {op} x
+                .const x=42
+            }}
+            .namespace after {{}}
+            .text \"\"+after"
+        )
+    };
+    assert_eq!(code(&source("0 &&")), b"<scope:1>");
+    assert_eq!(code(&source("1 ||")), b"<scope:1>");
+    assert_eq!(code(&source("1 &&")), b"<scope:2>");
+}
+
+/// Struct fields count towards the nesting limit, also where they are read in a short way.
+#[test]
+fn struct_fields_count_as_a_level() {
+    let source = |value: &str, levels: usize| {
+        format!(
+            ".struct S {{a}}
+            .var s=S(7)
+            .var x=0
+            .eval abs(2)
+            .function f(n) {{
+                .if (n==0) .return {value}
+                .return f(n-1){}
+            }}
+            .byte f(214){}",
+            "+0".repeat(91),
+            "+0".repeat(levels)
+        )
+    };
+    for (value, levels, result) in [("s.a+1", 92, 8), ("abs(s.a)", 92, 7), ("(x=x+s.a)", 91, 7)] {
+        assert_eq!(code(&source(value, levels)), [result], "{value}");
+        let found = errors(&source(value, levels + 1));
+        assert!(found[0].contains("nested too deeply"), "{found:?}");
+    }
+}

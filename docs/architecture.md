@@ -87,6 +87,17 @@ result as the evaluator; share the code, as `number_op` and `pure_math` do. A
 plan still counts iterations, calls and anonymous scopes, because limits and
 the scopes of later labels depend on them.
 
+## Short ways in the evaluator
+
+Everything else goes through `eval_expr`. Operators, math functions and struct
+fields whose operands are number literals or plain variables are tried first in
+`simple_binary`, `simple_math` and `simple_field`, and a text literal followed by
+such a number in `numbered_text`. They return `None` before
+anything has changed when a name may be a label or scope, depends on a later
+label, or needs the checks of strict mode, and the usual way takes over.
+`NameUses` tells which names were ever defined as a function, struct or scope:
+set it wherever such a definition is added.
+
 ## State ownership
 
 | Lifetime | Owner and responsibility |

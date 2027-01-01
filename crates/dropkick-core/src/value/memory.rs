@@ -4,6 +4,8 @@ use std::rc::Rc;
 
 thread_local! {
     static VALUE_BYTES: Cell<usize> = const { Cell::new(0) };
+    /// Most texts made by a script are short and soon gone. The last one is used again.
+    static SPARE: Cell<Option<Text>> = const { Cell::new(None) };
 }
 
 /// Approximate memory used by all live strings, lists, hashtables and structs on this thread.
@@ -53,9 +55,59 @@ struct TextData {
     footprint: Footprint,
 }
 
+/// Longer buffers are not kept.
+const MAX_SPARE: usize = 64;
+
 impl Text {
     pub fn into_string(self) -> String {
         Rc::try_unwrap(self.0).map_or_else(|shared| shared.text.clone(), |data| data.text)
+    }
+    /// A new text with `room` for more to be added.
+    pub(crate) fn copy(text: &str, room: usize) -> Self {
+        Self::with_capacity(text.len() + room).append(text)
+    }
+    /// `text` followed by a whole number.
+    pub(crate) fn with_integer(text: &str, n: i32) -> Self {
+        let (digits, first) = super::formatting::digits(n);
+        let digits = &digits[first..];
+        // As large as the buffer of `text` would become, had the parts been added one by one
+        let mut size = text.len();
+        let mut capacity = size;
+        for part in [usize::from(n < 0), digits.len()] {
+            size += part;
+            if size > capacity {
+                capacity = size.max(capacity * 2).max(8);
+            }
+        }
+        Self::with_capacity(capacity).edit(0, |out| {
+            out.push_str(text);
+            super::formatting::write_integer(out, n);
+        })
+    }
+    /// An empty text. It may stay in use for long, so a kept buffer must not be larger than asked.
+    fn with_capacity(capacity: usize) -> Self {
+        let mut empty = match SPARE.take() {
+            Some(spare) if spare.0.text.capacity() <= capacity => spare,
+            spare => {
+                SPARE.set(spare);
+                String::new().into()
+            }
+        };
+        if let Some(data) = Rc::get_mut(&mut empty.0) {
+            data.text.reserve_exact(capacity);
+        }
+        empty
+    }
+    /// Drop this text, but keep its memory for the next one if nothing else holds it.
+    pub(crate) fn recycle(mut self) {
+        let Some(data) = Rc::get_mut(&mut self.0) else {
+            return;
+        };
+        if data.text.capacity() <= MAX_SPARE && data.raw.is_none() {
+            data.text.clear();
+            data.footprint = Footprint::default();
+            SPARE.set(Some(self));
+        }
     }
     /// Add to the end, in place if nothing else holds this text. Neither may have raw units.
     pub(crate) fn append(self, more: &str) -> Self {
@@ -65,11 +117,11 @@ impl Text {
         self.edit(24, |text| super::formatting::write_number(text, n))
     }
     fn edit(mut self, room: usize, add: impl FnOnce(&mut String)) -> Self {
+        if Rc::get_mut(&mut self.0).is_none() {
+            self = Self::copy(&self, room);
+        }
         let Some(data) = Rc::get_mut(&mut self.0) else {
-            let mut text = String::with_capacity(self.len() + room);
-            text.push_str(&self);
-            add(&mut text);
-            return text.into();
+            unreachable!("nothing else holds a new text");
         };
         let old_len = data.text.len();
         add(&mut data.text);
@@ -132,4 +184,21 @@ impl PartialEq for Text {
     fn eq(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.0, &other.0) || (**self == **other && self.0.raw == other.0.raw)
     }
+}
+
+#[test]
+fn texts_get_no_larger_buffers_than_they_ask_for() {
+    Text::copy(&"x".repeat(60), 0).recycle();
+    ["", "ab", "abcdefghijklmnopq"]
+        .into_iter()
+        .for_each(|text| {
+            assert_eq!(Text::copy(text, 0).0.text.capacity(), text.len());
+            for n in [0, 7, -7, 1_234_567, -1_234_567, i32::MIN] {
+                let expected = Text::copy(text, 0).append_number(f64::from(n));
+                let found = Text::with_integer(text, n);
+                assert_eq!(*found, *expected);
+                assert_eq!(found.0.text.capacity(), expected.0.text.capacity());
+            }
+        });
+    assert_eq!(SPARE.take().map(|spare| spare.0.text.capacity()), Some(60));
 }

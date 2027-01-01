@@ -64,8 +64,20 @@ impl Value {
 
 const SLOT_BYTES: usize = std::mem::size_of::<Value>();
 
+thread_local! {
+    /// The empty field list of the last struct that was dropped, for the next one.
+    static SPARE_FIELDS: Cell<Vec<Value>> = const { Cell::new(Vec::new()) };
+}
+
+/// Longer field lists are not kept, and the next struct must have as many fields.
+const MAX_SPARE_FIELDS: usize = 16;
+
 /// Nested containers are released iteratively, so a million-deep list cannot overflow the stack.
 fn release(mut stack: Vec<Value>) {
+    release_from(&mut stack);
+}
+
+fn release_from(stack: &mut Vec<Value>) {
     while let Some(value) = stack.pop() {
         match value {
             Value::List(rc) => {
@@ -266,7 +278,12 @@ impl StructLayout {
     }
 
     /// Of two values for the same name, the last one counts.
-    fn arrange(&self, mut values: Vec<Value>) -> Vec<Value> {
+    fn arrange(&self, given: &mut Vec<Value>) -> Vec<Value> {
+        let mut values = SPARE_FIELDS.take();
+        if values.capacity() != self.names.len() {
+            values = Vec::with_capacity(self.names.len());
+        }
+        values.append(given);
         values.resize(self.names.len(), Value::Null);
         if self.slots.len() == self.names.len() {
             return values;
@@ -287,6 +304,7 @@ pub struct StructData {
     layout: Rc<StructLayout>,
     /// One value for each slot in the layout.
     fields: RefCell<Vec<Value>>,
+    is_tracked: Cell<bool>,
     /// Held only so that the memory is given back when the struct is dropped.
     _footprint: Footprint,
 }
@@ -297,10 +315,11 @@ impl StructData {
     }
 
     /// Fields without a value are null.
-    pub(crate) fn new(name: &Name, layout: Rc<StructLayout>, values: Vec<Value>) -> Rc<Self> {
+    pub(crate) fn new(name: &Name, layout: Rc<StructLayout>, values: &mut Vec<Value>) -> Rc<Self> {
         Rc::new(Self {
             pass_stable: Cell::new(false),
             fields: RefCell::new(layout.arrange(values)),
+            is_tracked: Cell::new(false),
             _footprint: Footprint::new(name.len() + layout.bytes),
             name: name.clone(),
             layout,
@@ -324,7 +343,7 @@ impl StructData {
         self.fields.borrow()[slot].clone()
     }
 
-    pub(crate) fn set(&self, slot: usize, value: Value) {
+    fn set(&self, slot: usize, value: Value) {
         let old = std::mem::replace(&mut self.fields.borrow_mut()[slot], value);
         drop(old);
     }
@@ -349,7 +368,12 @@ impl StructData {
 
 impl Drop for StructData {
     fn drop(&mut self) {
-        release(std::mem::take(self.fields.get_mut()));
+        let mut fields = std::mem::take(self.fields.get_mut());
+        release_from(&mut fields);
+        if (1..=MAX_SPARE_FIELDS).contains(&fields.capacity()) {
+            // There is no place for it any more when the thread ends
+            let _ = SPARE_FIELDS.try_with(|spare| spare.set(fields));
+        }
     }
 }
 
@@ -395,8 +419,20 @@ impl ContainerTracker {
         self.push(WeakContainer::Hash(Rc::downgrade(rc)));
     }
 
+    /// A struct can only be a part of a cycle once a field holds another container.
     pub fn track_struct(&mut self, rc: &Rc<StructData>) {
-        self.push(WeakContainer::Struct(Rc::downgrade(rc)));
+        if !rc.is_tracked.get() && rc.fields().iter().any(Value::may_hold_container) {
+            rc.is_tracked.set(true);
+            self.push(WeakContainer::Struct(Rc::downgrade(rc)));
+        }
+    }
+
+    pub(crate) fn set_field(&mut self, rc: &Rc<StructData>, slot: usize, value: Value) {
+        let may_hold_container = value.may_hold_container();
+        rc.set(slot, value);
+        if may_hold_container {
+            self.track_struct(rc);
+        }
     }
 
     fn push(&mut self, item: WeakContainer) {

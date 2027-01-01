@@ -4526,3 +4526,59 @@ b: jmp b
 .for (var i=0;i<8;i++) .eval d=d+f(i)*f(9,i)+sum(l,i)
 .byte s&255, d&255
 --> prg: 0010f8d4
+
+=== names_that_hide_built_ins
+*=$1000
+.struct P {a,b}
+.var s=List()
+.var p=P(1,2)
+.for (var i=0;i<3;i++) {
+  .eval s.add(mod(i+7,5), abs(0-i), p.a+p.b)
+  {
+    .var p=P(i,9)
+    .eval p.a=p.a+4
+    .eval s.add(p.a+p.b)
+  }
+  .eval p.a=p.a+i
+}
+.namespace n {
+  .function mod(a,b) { .return a+b }
+  .function abs(a) { .return a+100 }
+  .for (var i=0;i<3;i++) .eval s.add(mod(i,5), abs(i), max(i,1))
+}
+.for (var i=0;i<3;i++) .eval s.add(mod(i+7,5), abs(0-i))
+.for (var i=0;i<s.size();i++) .byte s.get(i)
+--> prg: 00100200030d0301030e0402040f056401066501076602020003010402
+
+=== fields_and_variables_from_later_labels
+*=$1000
+.struct P {a,b}
+.var p=P(zp,1)
+.var v=zp
+lda p.a
+lda v
+lda p.a+p.b
+lda v+1
+.eval p.a=3
+.eval v=4
+lda p.a+p.b
+lda v+1
+.label zp=$10
+--> prg: 0010ad1000ad1000ad1100ad1100a504a505
+
+=== texts_from_numbers_in_loops
+*=$1000
+.encoding "ascii"
+.var h=Hashtable()
+.var l=List()
+.for (var i=0;i<12;i++) {
+  .var k="k"+mod(i,5)
+  .eval h.put(k,i)
+  .eval l.add(k+"-"+(i-6))
+  .eval k=k+i
+  .eval l.add(k)
+}
+.for (var i=0;i<5;i++) .byte h.get("k"+i)
+.for (var i=0;i<l.size();i++) .text l.get(i)
+.text ""+2147483647+(-2147483648)+0+(-1)+1000000
+--> prg: 00100a0b0708096b302d2d366b30306b312d2d356b31316b322d2d346b32326b332d2d336b33336b342d2d326b34346b302d2d316b30356b312d306b31366b322d316b32376b332d326b33386b342d336b34396b302d346b3031306b312d356b313131323134373438333634372d32313437343833363438302d3131303030303030
