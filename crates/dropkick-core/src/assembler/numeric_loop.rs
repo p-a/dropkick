@@ -1,9 +1,11 @@
 //! Run loops that only calculate with numbers as a list of simple operations on registers.
-//! Such a loop can read and assign variables, use `.if` and `.return`, and call the functions
-//! of the math library. Everything else, such as errors, a forward reference or a limit that
-//! is reached, is left to `exec_loop`, which then runs that iteration from its start.
+//! Such a loop can read and assign variables, use `.if` and `.return`, call the functions of
+//! the math library, and read, set and add numbers in lists. Everything else, such as errors, a
+//! forward reference or a limit that is reached, is left to `exec_loop`, which then runs that
+//! iteration from its start.
 use super::stdlib::{pure_math, MathFunction};
 use super::*;
+use crate::value::ListData;
 
 /// Run this many iterations first: a plan does not pay for itself in a shorter loop.
 pub(super) const ITERATIONS_BEFORE_PLAN: usize = 4;
@@ -48,7 +50,7 @@ fn only_calculates(stmt: &Stmt, depth: usize) -> bool {
             value: Some(value), ..
         }
         | StmtKind::Return { value: Some(value) } => is_calculation(value, 0),
-        StmtKind::Eval { expr } => is_assignment(expr),
+        StmtKind::Eval { expr } => is_assignment(expr) || is_list_change(expr),
         StmtKind::If {
             cond,
             then_body,
@@ -71,6 +73,25 @@ fn is_assignment(expr: &Expr) -> bool {
     }
 }
 
+/// `list.add(...)` or `list.set(index, value)`.
+fn is_list_change(expr: &Expr) -> bool {
+    list_call(expr).is_some_and(|(_, method, args)| {
+        matches!((method, args.len()), ("add", 1..) | ("set", 2))
+            && args.iter().all(|arg| is_calculation(arg, 0))
+    })
+}
+
+/// The list, method and arguments of `name.method(...)`.
+fn list_call(expr: &Expr) -> Option<(&Expr, &str, &[Expr])> {
+    let ExprKind::Call { callee, args } = &expr.kind else {
+        return None;
+    };
+    match &callee.kind {
+        ExprKind::Member { object, field } => Some((object, field.as_str(), args)),
+        _ => None,
+    }
+}
+
 fn is_calculation(expr: &Expr, depth: usize) -> bool {
     let fits = |e: &Expr| is_calculation(e, depth + 1);
     depth <= MAX_DEPTH
@@ -86,7 +107,15 @@ fn is_calculation(expr: &Expr, depth: usize) -> bool {
                 then_expr,
                 else_expr,
             } => fits(cond) && fits(then_expr) && fits(else_expr),
-            ExprKind::Call { callee, args } => fits(callee) && args.iter().all(fits),
+            ExprKind::Call { callee, args } => {
+                let is_known = match &callee.kind {
+                    ExprKind::Member { object, field } => {
+                        fits(object) && matches!(field.as_str(), "get" | "size")
+                    }
+                    _ => fits(callee),
+                };
+                is_known && args.iter().all(fits)
+            }
             _ => false,
         }
 }
@@ -98,6 +127,8 @@ type Register = u16;
 enum Kind {
     Number,
     Bool,
+    /// The index in `NumericLoop::lists`. Only bindings have it, not the value of an expression.
+    List,
 }
 
 impl Kind {
@@ -113,6 +144,7 @@ impl Kind {
         match self {
             Self::Number => Value::Number(n),
             Self::Bool => Value::Bool(n != 0.0),
+            Self::List => unreachable!("a plan does not assign lists"),
         }
     }
 }
@@ -138,6 +170,17 @@ struct Binding<'a> {
     was_read: bool,
 }
 
+struct LoopList {
+    data: Rc<ListData>,
+    written: bool,
+}
+
+/// How to take back a change to a list.
+enum Undo {
+    Add(u16),
+    Set(u16, usize, Value),
+}
+
 #[derive(Clone, Copy)]
 enum Op {
     Binary(BinaryOp, Register, Register, Register),
@@ -147,6 +190,13 @@ enum Op {
     Negate(Register, Register),
     HighByte(Register, Register),
     Copy(Register, Register),
+    /// The size of a list.
+    Size(Register, u16),
+    /// The element of a list at an index, if it has the expected kind.
+    Get(Register, u16, Register, Kind),
+    /// List, index and value.
+    Set(u16, Register, Register, Kind),
+    Add(u16, Register, Kind),
     Jump(u16),
     JumpUnless(Register, u16),
     JumpIf(Register, u16),
@@ -181,6 +231,7 @@ pub(super) enum Outcome {
 pub(super) struct NumericLoop<'a> {
     bindings: Vec<Binding<'a>>,
     registers: Vec<f64>,
+    lists: Vec<LoopList>,
     ops: Vec<Op>,
     /// The first binding of the scope that is being planned.
     scope_start: usize,
@@ -194,6 +245,8 @@ pub(super) struct NumericLoop<'a> {
     can_fail: bool,
     /// The registers at the start of the iteration, if it can fail.
     saved: Vec<f64>,
+    /// The changes to lists in this iteration.
+    undo: Vec<Undo>,
 }
 
 impl<'a> NumericLoop<'a> {
@@ -227,6 +280,7 @@ impl<'a> NumericLoop<'a> {
         Self {
             bindings: Vec::with_capacity(8),
             registers: Vec::with_capacity(32),
+            lists: Vec::new(),
             ops: Vec::with_capacity(32),
             scope_start: 0,
             branches: 0,
@@ -234,6 +288,7 @@ impl<'a> NumericLoop<'a> {
             constant_bytes: 0,
             can_fail: false,
             saved: Vec::new(),
+            undo: Vec::new(),
         }
     }
 
@@ -287,7 +342,10 @@ impl<'a> NumericLoop<'a> {
                     root: false,
                     value: Some(value),
                 } => self.declare(ctx, name, value, true)?,
-                StmtKind::Eval { expr } => self.assignment(ctx, expr)?,
+                StmtKind::Eval { expr } => match list_call(expr) {
+                    Some((list, method, args)) => self.change_list(ctx, list, method, args)?,
+                    None => self.assignment(ctx, expr)?,
+                },
                 StmtKind::If {
                     cond,
                     then_body,
@@ -377,7 +435,7 @@ impl<'a> NumericLoop<'a> {
         };
         let index = self.binding(ctx, target)?;
         let binding = &mut self.bindings[index];
-        if !binding.is_variable {
+        if !binding.is_variable || binding.operand.kind == Kind::List {
             return None;
         }
         binding.written = true;
@@ -411,24 +469,32 @@ impl<'a> NumericLoop<'a> {
             self.note(index);
             return Some(index);
         }
-        let (owner, kind, value) = ctx.scope_chain(false).find_map(|id| {
+        let (owner, value) = ctx.scope_chain(false).find_map(|id| {
             let scope = &ctx.names.scopes[id];
             if let Some(var) = scope.vars.get(name) {
-                return Some(Kind::of(&var.value).map(|(kind, n)| (Some(id), kind, n)));
+                return Some(Some((Some(id), &var.value)));
             }
             if let Some(symbol) = scope.symbols.get(name) {
                 // A step outside the plan can declare a variable with the name of a built-in constant
                 let is_known = !symbol.forward
                     && (symbol.defined_pass == ctx.pass.number
                         || (symbol.defined_pass == 0 && self.is_whole));
-                return Some(
-                    Kind::of(&symbol.value)
-                        .filter(|_| is_known)
-                        .map(|(kind, n)| (None, kind, n)),
-                );
+                return Some(is_known.then_some((None, &symbol.value)));
             }
             scope.children.contains_key(name).then_some(None)
         })??;
+        let (kind, value) = match value {
+            // In strict mode, reading a list can be an error. A step outside the plan can replace a
+            // list, and the plan must not keep the old one in memory.
+            Value::List(list) if !ctx.strict_kickass && self.is_whole => {
+                self.lists.push(LoopList {
+                    data: list.clone(),
+                    written: false,
+                });
+                (Kind::List, (self.lists.len() - 1) as f64)
+            }
+            value => Kind::of(value)?,
+        };
         let register = self.register(value)?;
         self.bindings.push(Binding {
             name,
@@ -514,6 +580,7 @@ impl<'a> NumericLoop<'a> {
 
     fn truth(&mut self, ctx: &ExecCtx, value: Operand) -> Option<Operand> {
         match value.kind {
+            Kind::List => None,
             Kind::Bool => Some(value),
             Kind::Number if ctx.strict_kickass => None,
             Kind::Number => {
@@ -553,7 +620,8 @@ impl<'a> NumericLoop<'a> {
             ExprKind::Bool(b) => self.literal(f64::from(u8::from(*b)), Kind::Bool),
             ExprKind::Ident { .. } => self
                 .binding(ctx, expr)
-                .map(|index| self.bindings[index].operand),
+                .map(|index| self.bindings[index].operand)
+                .filter(|operand| operand.kind != Kind::List),
             ExprKind::Unary { op, expr: inner } => {
                 let value = self.expr(ctx, inner, depth)?;
                 self.unary(ctx, *op, value)
@@ -601,9 +669,80 @@ impl<'a> NumericLoop<'a> {
                 let kind = first.kind;
                 (kind == second.kind).then_some(Operand { register, kind })
             }
-            ExprKind::Call { callee, args } => self.call(ctx, callee, args, depth),
+            ExprKind::Call { callee, args } => match list_call(expr) {
+                Some((list, method, args)) => self.read_list(ctx, list, method, args, depth),
+                None => self.call(ctx, callee, args, depth),
+            },
             _ => None,
         }
+    }
+
+    fn list(&mut self, ctx: &mut ExecCtx, expr: &'a Expr) -> Option<u16> {
+        // A scope of that name goes first, also one further out
+        if ctx.try_resolve_scope_chain(expr).is_some() {
+            return None;
+        }
+        let index = self.binding(ctx, expr)?;
+        let Operand { register, kind } = self.bindings[index].operand;
+        (kind == Kind::List).then(|| self.registers[usize::from(register)] as u16)
+    }
+
+    fn read_list(
+        &mut self,
+        ctx: &mut ExecCtx,
+        list: &'a Expr,
+        method: &str,
+        args: &'a [Expr],
+        depth: usize,
+    ) -> Option<Operand> {
+        let list = self.list(ctx, list)?;
+        let register = self.register(0.0)?;
+        let (op, kind) = match (method, args) {
+            ("size", []) => (Op::Size(register, list), Kind::Number),
+            ("get", [index]) => {
+                let index = self.expr(ctx, index, depth)?;
+                if index.kind != Kind::Number {
+                    return None;
+                }
+                self.can_fail = true;
+                // Most lists hold values of one kind
+                let first = self.lists[usize::from(list)].data.borrow().first().cloned();
+                let kind = first.map_or(Some((Kind::Number, 0.0)), |v| Kind::of(&v))?.0;
+                (Op::Get(register, list, index.register, kind), kind)
+            }
+            _ => return None,
+        };
+        self.ops.push(op);
+        Some(Operand { register, kind })
+    }
+
+    fn change_list(
+        &mut self,
+        ctx: &mut ExecCtx,
+        list: &'a Expr,
+        method: &str,
+        args: &'a [Expr],
+    ) -> Option<()> {
+        let list = self.list(ctx, list)?;
+        self.lists[usize::from(list)].written = true;
+        self.can_fail = true;
+        // All arguments are evaluated before the list changes
+        let values: Vec<Operand> = args
+            .iter()
+            .map(|arg| self.expr(ctx, arg, 0))
+            .collect::<Option<_>>()?;
+        match (method, &values[..]) {
+            ("set", [index, value]) if index.kind == Kind::Number => {
+                let op = Op::Set(list, index.register, value.register, value.kind);
+                self.ops.push(op);
+            }
+            ("add", [_, ..]) => {
+                let add = |value: &Operand| Op::Add(list, value.register, value.kind);
+                self.ops.extend(values.iter().map(add));
+            }
+            _ => return None,
+        }
+        Some(())
     }
 
     fn unary(&mut self, ctx: &ExecCtx, op: UnaryOp, value: Operand) -> Option<Operand> {
@@ -684,14 +823,23 @@ impl<'a> NumericLoop<'a> {
                     .vars
                     .get(binding.name)
                     .filter(|var| !var.forward)
-                    .and_then(|var| Kind::of(&var.value));
-                match value {
-                    Some((kind, n)) if kind == binding.operand.kind => {
-                        self.registers[usize::from(binding.operand.register)] = n;
+                    .map(|var| &var.value);
+                let register = &mut self.registers[usize::from(binding.operand.register)];
+                match (value, value.and_then(Kind::of)) {
+                    (_, Some((kind, n))) if kind == binding.operand.kind => *register = n,
+                    (Some(Value::List(list)), _) if binding.operand.kind == Kind::List => {
+                        self.lists[*register as usize].data = list.clone();
                     }
                     _ => return Outcome::Skipped,
                 }
             }
+        }
+        if self
+            .lists
+            .iter()
+            .any(|list| list.data.depends_on_later() || (list.written && list.data.is_locked()))
+        {
+            return Outcome::Skipped;
         }
         let limit = ctx
             .budget
@@ -751,6 +899,45 @@ impl<'a> NumericLoop<'a> {
                     registers[usize::from(to)] = byte as f64;
                 }
                 Op::Copy(to, from) => registers[usize::from(to)] = get(registers, from),
+                Op::Size(to, list) => {
+                    let size = self.lists[usize::from(list)].data.borrow().len();
+                    registers[usize::from(to)] = size as f64;
+                }
+                Op::Get(to, list, index, kind) => {
+                    let items = self.lists[usize::from(list)].data.borrow();
+                    let item = usize::try_from(get(registers, index) as i64)
+                        .ok()
+                        .and_then(|i| items.get(i))
+                        .and_then(Kind::of);
+                    match item {
+                        Some((found, n)) if found == kind => registers[usize::from(to)] = n,
+                        _ => break Outcome::GaveUp,
+                    }
+                }
+                Op::Set(list, index, value, kind) => {
+                    let value = kind.value(get(registers, value));
+                    let mut items = self.lists[usize::from(list)].data.borrow_mut();
+                    let index = usize::try_from(get(registers, index) as i64).ok();
+                    let Some((index, item)) = index.and_then(|i| Some((i, items.get_mut(i)?)))
+                    else {
+                        break Outcome::GaveUp;
+                    };
+                    let old = std::mem::replace(item, value);
+                    self.undo.push(Undo::Set(list, index, old));
+                }
+                Op::Add(list, value, kind) => {
+                    let data = &self.lists[usize::from(list)].data;
+                    if data.borrow().len() >= MAX_LIST_SIZE {
+                        break Outcome::GaveUp;
+                    }
+                    data.grow(1);
+                    if !ctx.budget.has_memory_for(self.constant_bytes) {
+                        data.shrink();
+                        break Outcome::GaveUp;
+                    }
+                    data.borrow_mut().push(kind.value(get(registers, value)));
+                    self.undo.push(Undo::Add(list));
+                }
                 Op::Jump(to) => next = usize::from(to),
                 Op::JumpUnless(value, to) => {
                     if get(registers, value) == 0.0 {
@@ -785,7 +972,9 @@ impl<'a> NumericLoop<'a> {
         if outcome == Outcome::GaveUp {
             (entered, scopes) = before;
             self.registers.copy_from_slice(&self.saved);
+            self.undo_changes();
         }
+        self.undo.clear();
         for binding in self.bindings.iter().filter(|b| b.written) {
             if let Some(var) = binding
                 .owner
@@ -814,6 +1003,22 @@ impl<'a> NumericLoop<'a> {
         if self.can_fail {
             self.saved.clear();
             self.saved.extend_from_slice(&self.registers);
+        }
+        self.undo.clear();
+    }
+
+    fn undo_changes(&mut self) {
+        for change in self.undo.drain(..).rev() {
+            match change {
+                Undo::Add(list) => {
+                    let data = &self.lists[usize::from(list)].data;
+                    data.borrow_mut().pop();
+                    data.shrink();
+                }
+                Undo::Set(list, index, old) => {
+                    self.lists[usize::from(list)].data.borrow_mut()[index] = old;
+                }
+            }
         }
     }
 }
