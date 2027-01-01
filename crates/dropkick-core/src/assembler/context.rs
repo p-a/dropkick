@@ -99,19 +99,28 @@ pub(super) struct PassState {
 impl PassState {
     /// Add a definition or a new scope to the fingerprint of this pass.
     pub(super) fn note_path(&mut self, name: Option<&Name>, span: &SourceSpan) {
-        [
-            self.anon_scope_seq,
-            name.map_or(0, |n| n.index() + 1),
-            span.line,
-            span.col,
-            span.file.as_ptr() as usize,
-        ]
-        .iter()
-        .for_each(|&part| {
-            self.path =
-                (self.path.rotate_left(5) ^ part as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
-        });
+        self.path = extend_path(self.path, self.anon_scope_seq, path_step(name, span));
     }
+}
+
+/// What a scope (without a name) or a definition adds to the path, apart from the scope number.
+pub(super) fn path_step(name: Option<&Name>, span: &SourceSpan) -> u64 {
+    [
+        name.map_or(0, |n| n.index() + 1),
+        span.line,
+        span.col,
+        span.file.as_ptr() as usize,
+    ]
+    .iter()
+    .fold(0, |step, &part| mix(step, part as u64))
+}
+
+pub(super) fn extend_path(path: u64, anon_scope_seq: usize, step: u64) -> u64 {
+    mix(mix(path, anon_scope_seq as u64), step)
+}
+
+fn mix(hash: u64, part: u64) -> u64 {
+    (hash.rotate_left(5) ^ part).wrapping_mul(0x9e37_79b9_7f4a_7c15)
 }
 
 #[derive(Default)]

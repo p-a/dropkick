@@ -1,11 +1,13 @@
 //! Run loops that only calculate with numbers as a list of simple operations on registers.
 //! Such a loop can read and assign variables, use `.if` and `.return`, call the functions of
-//! the math library, and read, set and add numbers in lists. The body of a function that only
-//! does the same becomes a part of the plan. Everything else, such as errors, a forward reference
-//! or a limit that is reached, is left to `exec_loop`, which then runs that iteration from its
-//! start.
+//! the math library, read pictures, and read, set and add numbers in lists. The body of a function
+//! that only does the same becomes a part of the plan. Everything else, such as errors, a forward
+//! reference or a limit that is reached, is left to `exec_loop`, which then runs that iteration
+//! from its start.
+use super::context::{extend_path, path_step};
 use super::stdlib::{pure_math, MathFunction};
 use super::*;
+use crate::picture::PictureData;
 use crate::value::ListData;
 
 /// Run this many iterations first: a plan does not pay for itself in a shorter loop.
@@ -50,6 +52,7 @@ pub(super) fn number_op(op: BinaryOp, a: f64, b: f64) -> f64 {
 fn only_calculates(stmt: &Stmt, depth: usize) -> bool {
     let fits = |body: &Vec<Stmt>| body.iter().all(|s| only_calculates(s, depth + 1));
     match &stmt.kind {
+        StmtKind::VarDecl { value: None, .. } => true,
         StmtKind::ConstDecl { value, .. }
         | StmtKind::VarDecl {
             value: Some(value), ..
@@ -93,14 +96,14 @@ fn always_returns(body: &[Stmt]) -> bool {
 
 /// `list.add(...)` or `list.set(index, value)`.
 fn is_list_change(expr: &Expr) -> bool {
-    list_call(expr).is_some_and(|(_, method, args)| {
+    method_call(expr).is_some_and(|(_, method, args)| {
         matches!((method, args.len()), ("add", 1..) | ("set", 2))
             && args.iter().all(|arg| is_calculation(arg, 0))
     })
 }
 
-/// The list, method and arguments of `name.method(...)`.
-fn list_call(expr: &Expr) -> Option<(&Expr, &str, &[Expr])> {
+/// The object, method and arguments of `object.method(...)`.
+fn method_call(expr: &Expr) -> Option<(&Expr, &str, &[Expr])> {
     let ExprKind::Call { callee, args } = &expr.kind else {
         return None;
     };
@@ -128,11 +131,14 @@ fn is_calculation(expr: &Expr, depth: usize) -> bool {
             ExprKind::Call { callee, args } => {
                 let is_known = match &callee.kind {
                     ExprKind::Member { object, field } => {
-                        fits(object) && matches!(field.as_str(), "get" | "size")
+                        fits(object) && matches!(field.as_str(), "get" | "size" | "getPixel")
                     }
                     _ => fits(callee),
                 };
                 is_known && args.iter().all(fits)
+            }
+            ExprKind::Member { object, field } => {
+                fits(object) && matches!(field.as_str(), "width" | "height")
             }
             _ => false,
         }
@@ -147,6 +153,10 @@ enum Kind {
     Bool,
     /// The index in `NumericLoop::lists`. Only bindings have it, not the value of an expression.
     List,
+    /// The same for `NumericLoop::pictures`.
+    Picture,
+    /// Nothing: a variable that was declared without a value and has not got one yet.
+    Empty,
 }
 
 impl Kind {
@@ -162,8 +172,15 @@ impl Kind {
         match self {
             Self::Number => Value::Number(n),
             Self::Bool => Value::Bool(n != 0.0),
-            Self::List => unreachable!("a plan does not assign lists"),
+            Self::List | Self::Picture | Self::Empty => {
+                unreachable!("a plan only calculates with numbers and booleans")
+            }
         }
+    }
+
+    /// Whether the value of an expression can have this kind.
+    fn is_scalar(self) -> bool {
+        matches!(self, Self::Number | Self::Bool)
     }
 }
 
@@ -225,6 +242,10 @@ enum Op {
     /// List, index and value.
     Set(u16, Register, Register, Kind),
     Add(u16, Register, Kind),
+    /// The color at two coordinates in a picture.
+    Pixel(Register, u8, Register, Register),
+    Width(Register, u8),
+    Height(Register, u8),
     Jump(u16),
     JumpUnless(Register, u16),
     JumpIf(Register, u16),
@@ -233,7 +254,9 @@ enum Op {
     /// The condition holds.
     Enter,
     /// An `.if` body starts.
-    EnterIf,
+    /// Enter a branch, or define a constant. Both are a step in `steps`.
+    EnterIf(u16),
+    Define(u16),
     /// A branch looks up this binding.
     Note(u16),
     Return(Register, Kind),
@@ -262,6 +285,9 @@ pub(super) struct NumericLoop {
     bindings: Vec<Binding>,
     registers: Vec<f64>,
     lists: Vec<LoopList>,
+    pictures: Vec<Rc<PictureData>>,
+    /// What the plan adds to the path of the pass. The first is the scope of the body.
+    steps: Vec<u64>,
     ops: Vec<Op>,
     /// The first binding of the scope that is being planned.
     scope_start: usize,
@@ -301,23 +327,25 @@ impl NumericLoop {
             return None;
         }
         if cond.is_none_or(|c| is_calculation(c, 0)) && steps.iter().all(is_assignment) {
-            let mut plan = Self::new(true);
+            let mut plan = Self::new(ctx, true);
             match plan.whole_loop(ctx, cond, steps, body) {
                 Ok(()) => return plan.finish(),
                 Err(Misfit::Body) => return None,
                 Err(Misfit::Control) => {}
             }
         }
-        let mut plan = Self::new(false);
+        let mut plan = Self::new(ctx, false);
         plan.statements(ctx, body, 0)?;
         plan.finish()
     }
 
-    fn new(is_whole: bool) -> Self {
+    fn new(ctx: &ExecCtx, is_whole: bool) -> Self {
         Self {
             bindings: Vec::with_capacity(8),
             registers: Vec::with_capacity(32),
             lists: Vec::new(),
+            pictures: Vec::new(),
+            steps: vec![path_step(None, &ctx.lines.stmt_span)],
             ops: Vec::with_capacity(32),
             scope_start: 0,
             lookups: Vec::with_capacity(32),
@@ -378,13 +406,16 @@ impl NumericLoop {
                     name,
                     root: false,
                     value,
-                } => self.declare(ctx, name, value, false)?,
+                } => {
+                    self.declare(ctx, name, Some(value), false)?;
+                    self.step(Op::Define, Some(name), &stmt.span);
+                }
                 StmtKind::VarDecl {
                     name,
                     root: false,
-                    value: Some(value),
-                } => self.declare(ctx, name, value, true)?,
-                StmtKind::Eval { expr } => match list_call(expr) {
+                    value,
+                } => self.declare(ctx, name, value.as_ref(), true)?,
+                StmtKind::Eval { expr } => match method_call(expr) {
                     Some((list, method, args)) => self.change_list(ctx, list, method, args)?,
                     None => self.assignment(ctx, expr)?,
                 },
@@ -394,19 +425,38 @@ impl NumericLoop {
                     else_body,
                 } => {
                     let otherwise = self.condition(ctx, cond, 0)?;
+                    let empty: Vec<usize> = (0..self.bindings.len())
+                        .filter(|&i| self.bindings[i].operand.kind == Kind::Empty)
+                        .collect();
                     self.branches += 1;
-                    self.enter_if();
+                    self.step(Op::EnterIf, None, &stmt.span);
                     self.statements(ctx, then_body, depth + 1)?;
+                    let after_then: Vec<Kind> = empty
+                        .iter()
+                        .map(|&i| std::mem::replace(self.kind_mut(i), Kind::Empty))
+                        .collect();
                     if let Some(body) = else_body {
                         let end = self.jump(Op::Jump);
                         self.land(otherwise);
-                        self.enter_if();
+                        self.step(Op::EnterIf, None, &stmt.span);
                         self.statements(ctx, body, depth + 1)?;
                         self.land(end);
                     } else {
                         self.land(otherwise);
                     }
                     self.branches -= 1;
+                    // Both ways to the next statement must have given the variable a value
+                    if !always_returns(then_body) {
+                        let else_returns = else_body.as_deref().is_some_and(always_returns);
+                        for (&i, then_kind) in empty.iter().zip(after_then) {
+                            let kind = self.kind_mut(i);
+                            if else_returns {
+                                *kind = then_kind;
+                            } else if *kind != then_kind {
+                                *kind = Kind::Empty;
+                            }
+                        }
+                    }
                 }
                 StmtKind::Return { value: Some(value) } => {
                     let result = self.expr(ctx, value, 0)?;
@@ -435,10 +485,13 @@ impl NumericLoop {
         &mut self,
         ctx: &mut ExecCtx,
         name: &Name,
-        value: &Expr,
+        value: Option<&Expr>,
         is_variable: bool,
     ) -> Option<()> {
-        let value = self.expr(ctx, value, 0)?;
+        let value = match value {
+            Some(value) => Some(self.expr(ctx, value, 0)?),
+            None => None,
+        };
         // Includes reads before the declaration, which mean another variable
         if self.find(name).is_some() {
             return None;
@@ -461,9 +514,11 @@ impl NumericLoop {
         }
         let operand = Operand {
             register: self.register(0.0)?,
-            kind: value.kind,
+            kind: value.map_or(Kind::Empty, |value| value.kind),
         };
-        self.store(operand.register, value);
+        if let Some(value) = value {
+            self.store(operand.register, value);
+        }
         self.bind(Binding {
             name: name.clone(),
             operand,
@@ -489,7 +544,8 @@ impl NumericLoop {
         };
         let index = self.binding(ctx, target)?;
         let binding = &mut self.bindings[index];
-        if !binding.is_variable || binding.operand.kind == Kind::List {
+        let may_change = binding.operand.kind.is_scalar() || binding.operand.kind == Kind::Empty;
+        if !binding.is_variable || !may_change {
             return None;
         }
         // `x + f()` has read `x` before the function changes it, but a plan would use the new value
@@ -504,12 +560,18 @@ impl NumericLoop {
         };
         if let Some(op) = op {
             new = self.binary(op, old, new)?;
+        } else if old.kind == Kind::Empty {
+            *self.kind_mut(index) = new.kind;
         }
-        if new.kind != old.kind {
+        if new.kind != self.bindings[index].operand.kind {
             return None;
         }
         self.store(old.register, new);
         Some(())
+    }
+
+    fn kind_mut(&mut self, binding: usize) -> &mut Kind {
+        &mut self.bindings[binding].operand.kind
     }
 
     fn find(&self, name: &Name) -> Option<usize> {
@@ -556,6 +618,10 @@ impl NumericLoop {
                     written: false,
                 });
                 (Kind::List, (self.lists.len() - 1) as f64)
+            }
+            Value::Picture(picture) if self.pictures.len() <= usize::from(u8::MAX) => {
+                self.pictures.push(picture.clone());
+                (Kind::Picture, (self.pictures.len() - 1) as f64)
             }
             value => Kind::of(value)?,
         };
@@ -652,7 +718,7 @@ impl NumericLoop {
 
     fn truth(&mut self, ctx: &ExecCtx, value: Operand) -> Option<Operand> {
         match value.kind {
-            Kind::List => None,
+            Kind::List | Kind::Picture | Kind::Empty => None,
             Kind::Bool => Some(value),
             Kind::Number if ctx.strict_kickass => None,
             Kind::Number => {
@@ -693,7 +759,7 @@ impl NumericLoop {
             ExprKind::Ident { .. } => self
                 .binding(ctx, expr)
                 .map(|index| self.bindings[index].operand)
-                .filter(|operand| operand.kind != Kind::List),
+                .filter(|operand| operand.kind.is_scalar()),
             ExprKind::Unary { op, expr: inner } => {
                 let value = self.expr(ctx, inner, depth)?;
                 self.unary(ctx, *op, value)
@@ -741,22 +807,58 @@ impl NumericLoop {
                 let kind = first.kind;
                 (kind == second.kind).then_some(Operand { register, kind })
             }
-            ExprKind::Call { callee, args } => match list_call(expr) {
+            ExprKind::Call { callee, args } => match method_call(expr) {
+                Some((object, "getPixel", args)) => self.pixel(ctx, object, args, depth),
                 Some((list, method, args)) => self.read_list(ctx, list, method, args, depth),
                 None => self.call(ctx, callee, args, depth),
             },
+            ExprKind::Member { object, field } => {
+                let picture = self.object(ctx, object, Kind::Picture)? as u8;
+                let register = self.register(0.0)?;
+                self.ops.push(match field.as_str() {
+                    "width" => Op::Width(register, picture),
+                    "height" => Op::Height(register, picture),
+                    _ => return None,
+                });
+                let kind = Kind::Number;
+                Some(Operand { register, kind })
+            }
             _ => None,
         }
     }
 
-    fn list(&mut self, ctx: &mut ExecCtx, expr: &Expr) -> Option<u16> {
+    /// The index of a list or a picture.
+    fn object(&mut self, ctx: &mut ExecCtx, expr: &Expr, wanted: Kind) -> Option<u16> {
         // A scope of that name goes first, also one further out
         if ctx.try_resolve_scope_chain(expr).is_some() {
             return None;
         }
         let index = self.binding(ctx, expr)?;
         let Operand { register, kind } = self.bindings[index].operand;
-        (kind == Kind::List).then(|| self.registers[usize::from(register)] as u16)
+        (kind == wanted).then(|| self.registers[usize::from(register)] as u16)
+    }
+
+    fn pixel(
+        &mut self,
+        ctx: &mut ExecCtx,
+        picture: &Expr,
+        args: &[Expr],
+        depth: usize,
+    ) -> Option<Operand> {
+        let picture = self.object(ctx, picture, Kind::Picture)? as u8;
+        let [x, y] = args else {
+            return None;
+        };
+        let (x, y) = (self.expr(ctx, x, depth)?, self.expr(ctx, y, depth)?);
+        if x.kind != Kind::Number || y.kind != Kind::Number {
+            return None;
+        }
+        self.can_fail = true;
+        let register = self.register(0.0)?;
+        self.ops
+            .push(Op::Pixel(register, picture, x.register, y.register));
+        let kind = Kind::Number;
+        Some(Operand { register, kind })
     }
 
     fn read_list(
@@ -767,7 +869,7 @@ impl NumericLoop {
         args: &[Expr],
         depth: usize,
     ) -> Option<Operand> {
-        let list = self.list(ctx, list)?;
+        let list = self.object(ctx, list, Kind::List)?;
         let register = self.register(0.0)?;
         let (op, kind) = match (method, args) {
             ("size", []) => (Op::Size(register, list), Kind::Number),
@@ -795,7 +897,7 @@ impl NumericLoop {
         method: &str,
         args: &[Expr],
     ) -> Option<()> {
-        let list = self.list(ctx, list)?;
+        let list = self.object(ctx, list, Kind::List)?;
         self.lists[usize::from(list)].written = true;
         self.can_fail = true;
         // All arguments are evaluated before the list changes
@@ -930,6 +1032,7 @@ impl NumericLoop {
         if matches!(arg.kind, ExprKind::Ident { .. }) {
             self.binding(ctx, arg)
                 .map(|index| self.bindings[index].operand)
+                .filter(|operand| operand.kind != Kind::Empty)
         } else {
             self.expr(ctx, arg, depth)
         }
@@ -945,21 +1048,21 @@ impl NumericLoop {
             if self.find(name).is_some() {
                 return None;
             }
-            // The register of a list says which one it is, and does not change
-            let is_list = value.kind == Kind::List;
-            let operand = if is_list {
-                value
-            } else {
+            // The register of a list or picture says which one it is, and does not change
+            let is_scalar = value.kind.is_scalar();
+            let operand = if is_scalar {
                 let to = self.literal(0.0, value.kind)?;
                 self.store(to.register, value);
                 to
+            } else {
+                value
             };
             self.bind(Binding {
                 name: name.clone(),
                 operand,
                 owner: None,
                 is_variable: true,
-                written: !is_list,
+                written: is_scalar,
                 visible: true,
                 is_noted: false,
                 was_read: false,
@@ -998,9 +1101,10 @@ impl NumericLoop {
     }
 
     /// Scopes in a function are gone when it ends, and are not counted.
-    fn enter_if(&mut self) {
+    fn step(&mut self, op: fn(u16) -> Op, name: Option<&Name>, span: &SourceSpan) {
         if self.calls.is_empty() {
-            self.ops.push(Op::EnterIf);
+            self.ops.push(op(self.steps.len() as u16));
+            self.steps.push(path_step(name, span));
         }
     }
 
@@ -1026,6 +1130,9 @@ impl NumericLoop {
                     (_, Some((kind, n))) if kind == binding.operand.kind => *register = n,
                     (Some(Value::List(list)), _) if binding.operand.kind == Kind::List => {
                         self.lists[*register as usize].data = list.clone();
+                    }
+                    (Some(Value::Picture(picture)), _) if binding.operand.kind == Kind::Picture => {
+                        self.pictures[*register as usize] = picture.clone();
                     }
                     _ => return Outcome::Skipped,
                 }
@@ -1056,14 +1163,16 @@ impl NumericLoop {
         };
         // Count anonymous scopes, so that later ones get the same number in every pass
         let (mut entered, mut scopes, mut called) = (0, 0, 0);
+        let mut path = ctx.pass.path;
         if !self.is_whole {
             if is_kept(ctx, 0) {
                 return Outcome::Skipped;
             }
             scopes = 1;
+            path = extend_path(path, first_scope + 1, self.steps[0]);
             self.save();
         }
-        let mut before = (0, 0, 0);
+        let mut before = (0, 0, 0, ctx.pass.path);
         let mut next = 0;
         let mut returned = None;
         let outcome = loop {
@@ -1137,6 +1246,19 @@ impl NumericLoop {
                     data.borrow_mut().push(kind.value(get(registers, value)));
                     self.undo.push(Undo::Add(list));
                 }
+                Op::Pixel(to, picture, x, y) => {
+                    let (x, y) = (get(registers, x) as i64, get(registers, y) as i64);
+                    let Ok(color) = self.pictures[usize::from(picture)].get_pixel(x, y) else {
+                        break Outcome::GaveUp;
+                    };
+                    registers[usize::from(to)] = f64::from(color);
+                }
+                Op::Width(to, picture) => {
+                    registers[usize::from(to)] = self.pictures[usize::from(picture)].width as f64;
+                }
+                Op::Height(to, picture) => {
+                    registers[usize::from(to)] = self.pictures[usize::from(picture)].height as f64;
+                }
                 Op::Jump(to) => next = usize::from(to),
                 Op::JumpUnless(value, to) => {
                     if get(registers, value) == 0.0 {
@@ -1153,14 +1275,21 @@ impl NumericLoop {
                     if is_over || is_kept(ctx, scopes) {
                         break Outcome::Skipped;
                     }
-                    before = (entered, scopes, called);
+                    before = (entered, scopes, called, path);
                     self.save();
                 }
                 Op::Enter => {
                     entered += 1;
                     scopes += 1;
+                    path = extend_path(path, first_scope + scopes, self.steps[0]);
                 }
-                Op::EnterIf => scopes += 1,
+                Op::EnterIf(step) => {
+                    scopes += 1;
+                    path = extend_path(path, first_scope + scopes, self.steps[usize::from(step)]);
+                }
+                Op::Define(step) => {
+                    path = extend_path(path, first_scope + scopes, self.steps[usize::from(step)]);
+                }
                 Op::Call => called += 1,
                 Op::Note(index) => self.bindings[usize::from(index)].was_read = true,
                 Op::Return(value, kind) => {
@@ -1171,7 +1300,7 @@ impl NumericLoop {
             }
         };
         if outcome == Outcome::GaveUp {
-            (entered, scopes, called) = before;
+            (entered, scopes, called, path) = before;
             self.registers.copy_from_slice(&self.saved);
             self.undo_changes();
         }
@@ -1193,6 +1322,7 @@ impl NumericLoop {
         *iterations += entered;
         if keeps_scopes {
             ctx.pass.anon_scope_seq += scopes;
+            ctx.pass.path = path;
         }
         if returned.is_some() {
             ctx.pass.return_value = returned;

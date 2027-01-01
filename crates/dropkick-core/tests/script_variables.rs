@@ -286,6 +286,128 @@ fn number_loops_report_errors_where_they_happen() {
     assert_eq!(code(&source), [0xea, 11]);
 }
 
+/// The picture is 9 pixels wide and 1 high.
+#[test]
+fn number_loops_read_pictures() {
+    let code = |source: &str| {
+        let mut vfs = MemoryFileProvider::new();
+        vfs.add_text(
+            "main.asm",
+            format!(".var pic=LoadPicture(\"9.png\")\n.var n=0\n{source}"),
+        );
+        vfs.add_bytes("9.png", include_bytes!("projects/graphics/9.png").to_vec());
+        let result = assemble("main.asm", &vfs, &AssembleOptions::default());
+        assert!(!result.has_errors(), "{source}\n{:?}", result.diagnostics);
+        result.bin_bytes()
+    };
+    let colors = r#"
+        .function part(p,x,shift) {
+            .var color
+            .eval color=p.getPixel(x,p.height-1)
+            .return (color>>shift)&255
+        }
+        .var l=List()
+        .for (var x=0;x<pic.width;x++) .eval l.add(part(pic,x,16), part(pic,x,8), part(pic,x,0))
+        .fill l.size(), l.get(i)"#;
+    let read_one_by_one = ".for (var x=0;x<9;x++) {
+        .byte pic.getPixel(x,0)>>16, pic.getPixel(x,0)>>8, pic.getPixel(x,0)
+    }";
+    assert_eq!(code(colors), code(read_one_by_one));
+    // The tenth pixel does not exist. What that iteration did before the error counts once
+    let outside = r#"
+        .asserterror "Pixel coordinates (9, 0) out of bounds (9x1)", {
+            .for (var x=0;x<20;x++) {
+                .eval n++
+                .var color=pic.getPixel(x,0)
+                .eval n=n+10
+            }
+        }
+        .byte n"#;
+    assert_eq!(code(outside), [220]);
+}
+
+/// The variable becomes a text in the final pass, so that only that one runs the loop without a
+/// plan. The matrix, which the script fills after its definition, has settled all the same.
+#[test]
+fn a_loop_can_lose_its_plan_in_the_final_pass() {
+    let source = |change: &str| {
+        format!(
+            ".var v=1
+            {change}
+            .for (var i=0;i<8;i++) {{
+                .var x
+                .eval x=v
+                .const c=x
+            }}
+            .const m=Matrix().set(0,0,0)
+            .eval m.set(0,0,1)
+            .byte 7"
+        )
+    };
+    let counts_passes = "
+        .var n=1
+        .if (k>0) .eval n=min(20,k+1)
+        .label k=n";
+    let program = source(".eval k==20 ? (v=\"x\") : 0") + counts_passes;
+    assert_eq!(code(&program), [7]);
+    // The last passes keep the scopes of this loop, because `v` is read before its definition
+    let kept_scopes = ".if (k>=19) {
+        .for (var i=0;i<5;i++) {
+            .var y=v
+            .const v=1
+        }
+    }";
+    assert_eq!(code(&(source(kept_scopes) + counts_passes)), [7]);
+    // Strict mode evaluates the condition of a breakpoint in the final pass
+    let mut vfs = MemoryFileProvider::new();
+    vfs.add_text("main.asm", source(".break v=\"x\""));
+    let options = AssembleOptions {
+        strict_kickass: true,
+        ..Default::default()
+    };
+    let result = assemble("main.asm", &vfs, &options);
+    assert!(!result.has_errors(), "{:?}", result.diagnostics);
+    assert_eq!(result.bin_bytes(), [7]);
+}
+
+/// A variable that may not have a value yet is null, in a loop as everywhere else.
+#[test]
+fn number_loops_know_which_variables_have_a_value() {
+    let source = |branches: &str| {
+        format!(
+            ".var nulls=0
+            .for (var i=0;i<9;i++) {{
+                .var v
+                {branches}
+                .if (v==null) .eval nulls++
+            }}
+            .byte nulls"
+        )
+    };
+    assert_eq!(code(&source("")), [9]);
+    assert_eq!(code(&source(".if (i<7) .eval v=1")), [2]);
+    assert_eq!(code(&source(".if (i<7) .eval v=1\nelse .eval v=i")), [0]);
+    assert_eq!(
+        code(&source(".if (i<7) .eval v=1\nelse { .if (i<8) .eval v=2 }")),
+        [1]
+    );
+    // The register of `v` still holds what an earlier iteration stored in it
+    assert_eq!(
+        code(
+            ".var n=0
+            .for (var i=0;i<9;i++) {
+                .var v
+                .if (i<7) .eval v=i
+                .if (v==6) .eval n++
+            }
+            .byte n"
+        ),
+        [1]
+    );
+    let found = errors(".for (var i=0;i<9;i++) {\n.var v\n.if (i<7) .eval v=1\n.eval v++\n}");
+    assert_eq!(found, ["Variable 'v' is not numeric for ++/--"]);
+}
+
 #[test]
 fn number_loops_use_what_the_program_defines() {
     assert_eq!(
