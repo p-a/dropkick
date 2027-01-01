@@ -233,6 +233,8 @@ pub(super) struct ExecCtx<'a> {
     pub(super) budget: ResourceBudget,
     pub(super) messages: Diagnostics,
     pub(super) lines: LineTracking,
+    /// Empty lists from finished calls, one for each level of nesting.
+    pub(super) argument_lists: Vec<Vec<Value>>,
     // Must be the last field so all scopes and values drop before cycles are broken.
     pub(super) containers: ContainerTracker,
 }
@@ -293,6 +295,7 @@ impl<'a> ExecCtx<'a> {
                 stmt_span: SourceSpan::new(root_file, 1, 1),
                 ..Default::default()
             },
+            argument_lists: Vec::new(),
             containers: ContainerTracker::default(),
         }
     }

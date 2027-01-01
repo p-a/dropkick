@@ -1,5 +1,6 @@
 //! Bucket ordering for KickAssembler-compatible Hashtable iteration.
 use super::Value;
+use std::borrow::Cow;
 use std::collections::{hash_map::Entry, HashMap};
 
 #[derive(Debug, Clone)]
@@ -57,6 +58,14 @@ impl JavaMap {
             }
         }
         None
+    }
+
+    /// Like `insert`, but only copies the key if it is new.
+    pub fn put(&mut self, key: Cow<'_, str>, value: Value) -> Option<Value> {
+        match self.entries.get_mut(&*key) {
+            Some(item) => Some(std::mem::replace(&mut item.value, value)),
+            None => self.insert(key.into_owned(), value),
+        }
     }
 
     pub fn get(&self, key: &str) -> Option<&Value> {

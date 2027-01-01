@@ -1,6 +1,7 @@
 //! Mutable containers, iterative destruction and cycle cleanup at the end of a build.
 use super::{memory::Footprint, JavaMap, Value};
 use crate::name::{Name, NameMap};
+use std::borrow::Cow;
 use std::cell::{BorrowError, Cell, Ref, RefCell, RefMut};
 use std::rc::{Rc, Weak};
 
@@ -169,8 +170,13 @@ impl HashData {
 
     /// Add or replace an entry. Count the key once, plus space for its value and table metadata.
     pub fn put(&self, key: String, value: Value) {
+        self.put_cow(key.into(), value);
+    }
+
+    /// Like `put`, but copies a borrowed key only if it is a new one.
+    pub(crate) fn put_cow(&self, key: Cow<'_, str>, value: Value) {
         let bytes = key.len() + 2 * SLOT_BYTES;
-        let old = self.items.borrow_mut().insert(key, value);
+        let old = self.items.borrow_mut().put(key, value);
         if old.is_none() {
             self.footprint.grow(bytes);
         }

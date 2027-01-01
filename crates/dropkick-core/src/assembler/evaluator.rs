@@ -1,5 +1,9 @@
 use super::stdlib::is_builtin;
 use super::*;
+use std::borrow::Cow;
+
+/// Longer argument lists are not kept for later calls.
+const MAX_KEPT_ARGUMENTS: usize = 8;
 
 impl<'a> ExecCtx<'a> {
     /// Side-effecting operations must not use a substitute path or key on failure.
@@ -8,6 +12,18 @@ impl<'a> ExecCtx<'a> {
             .try_script_string()
             .map_err(|message| self.error_code(DiagnosticCode::TypeMismatch, message, span))
             .ok()
+    }
+
+    /// Like `checked_text`, without a copy of a value that is a text already.
+    pub(super) fn key_text<'v>(
+        &mut self,
+        value: &'v Value,
+        span: &SourceSpan,
+    ) -> Option<Cow<'v, str>> {
+        match value {
+            Value::String(text) => Some(Cow::Borrowed(text)),
+            _ => self.checked_text(value, span).map(Cow::Owned),
+        }
     }
 
     pub(super) fn script_text(&mut self, value: &Value, span: &SourceSpan) -> String {
@@ -313,15 +329,21 @@ impl<'a> ExecCtx<'a> {
                     units.extend(right);
                     return self.text_units(units, span);
                 }
-                let mut s = match lv {
-                    Value::String(s) => s.into_string(),
-                    other => self.script_text(&other, span),
+                let left = match lv {
+                    Value::String(s) => s,
+                    other => self.script_text(&other, span).into(),
                 };
-                match rv {
-                    Value::String(r) => s.push_str(&r),
-                    other => s.push_str(&self.script_text(&other, span)),
+                let text = match &rv {
+                    Value::String(right) => left.append(right),
+                    Value::Number(n) => left.append_number(*n),
+                    other => left.append(&self.script_text(other, span)),
+                };
+                drop(rv);
+                if text.len() > MAX_STRING_LEN {
+                    return self.string_too_long(span);
                 }
-                return self.new_string(s, span);
+                self.check_memory();
+                return Value::String(text);
             }
             _ => {}
         }
@@ -619,16 +641,16 @@ impl<'a> ExecCtx<'a> {
                             span,
                         );
                     }
-                    let vals: Vec<Value> = args.iter().map(|a| self.eval_arg(a)).collect();
-                    return self
-                        .call_user_function(scope, false, field, vals, span)
-                        .unwrap_or_else(|_| {
-                            self.fail_code(
-                                DiagnosticCode::UnknownFunction,
-                                format!("Unknown function '{field}'"),
-                                span,
-                            )
-                        });
+                    return self.with_args(args, |ctx, vals| {
+                        ctx.call_user_function(scope, false, field, vals, span)
+                            .unwrap_or_else(|| {
+                                ctx.fail_code(
+                                    DiagnosticCode::UnknownFunction,
+                                    format!("Unknown function '{field}'"),
+                                    span,
+                                )
+                            })
+                    });
                 }
                 // A pseudocommand knows its operand syntax before the address resolves.
                 let outer = self.pass.forward;
@@ -636,43 +658,62 @@ impl<'a> ExecCtx<'a> {
                 if field.as_str() == "getType" && matches!(obj, Value::CmdArg { .. }) {
                     self.pass.forward = outer;
                 }
-                let vals: Vec<Value> = args.iter().map(|a| self.eval_arg(a)).collect();
-                self.eval_method_call(obj, field, vals, span)
+                self.with_args(args, |ctx, vals| {
+                    ctx.eval_method_call(obj, field, vals, span)
+                })
             }
             ExprKind::Ident { name, root } => {
-                let vals: Vec<Value> = args.iter().map(|a| self.eval_arg(a)).collect();
                 let start = self.lookup_start(*root);
-                self.call_user_function(start, true, name, vals, span)
-                    .unwrap_or_else(|vals| self.eval_builtin_call(name, vals, span))
+                self.with_args(args, |ctx, vals| {
+                    ctx.call_user_function(start, true, name, vals, span)
+                        .unwrap_or_else(|| ctx.eval_builtin_call(name, vals, span))
+                })
             }
             _ => self.fail_code(DiagnosticCode::TypeMismatch, "Invalid call target", span),
         }
     }
 
+    /// Evaluate the arguments for `call`. Their list is used again by later calls.
+    fn with_args(
+        &mut self,
+        args: &[Expr],
+        call: impl FnOnce(&mut Self, &mut Vec<Value>) -> Value,
+    ) -> Value {
+        let mut values = self.argument_lists.pop().unwrap_or_default();
+        values.reserve_exact(args.len());
+        values.extend(args.iter().map(|arg| self.eval_arg(arg)));
+        let result = call(self, &mut values);
+        values.clear();
+        if (1..=MAX_KEPT_ARGUMENTS).contains(&values.capacity()) {
+            self.argument_lists.push(values);
+        }
+        result
+    }
+
     /// Call a script function or struct constructor visible in `scopes`.
-    /// Hands the arguments back when there is none by that name.
+    /// Leaves the arguments alone when there is none by that name.
     fn call_user_function(
         &mut self,
         start: ScopeId,
         outer: bool,
         name: &Name,
-        args: Vec<Value>,
+        args: &mut Vec<Value>,
         span: &SourceSpan,
-    ) -> Result<Value, Vec<Value>> {
+    ) -> Option<Value> {
         if let Some(f) = self.function_from(start, outer, name, Some(args.len())) {
-            return Ok(self.invoke_user_function(&f, args, span));
+            return Some(self.invoke_user_function(&f, args, span));
         }
         let layout = self
             .scopes_from(start, outer)
             .find_map(|id| self.struct_in(id, name));
         if let Some(layout) = layout {
-            return Ok(self.construct_struct(name, layout, args, span));
+            return Some(self.construct_struct(name, layout, args, span));
         }
         if self.function_from(start, outer, name, None).is_some() && !is_builtin(name) {
             let msg = format!("Function '{name}' does not take {} argument(s)", args.len());
-            return Ok(self.fail_code(DiagnosticCode::InvalidArgumentCount, msg, span));
+            return Some(self.fail_code(DiagnosticCode::InvalidArgumentCount, msg, span));
         }
-        Err(args)
+        None
     }
 
     fn function_from(
@@ -690,7 +731,7 @@ impl<'a> ExecCtx<'a> {
         &mut self,
         name: &Name,
         layout: Rc<StructLayout>,
-        args: Vec<Value>,
+        args: &mut Vec<Value>,
         span: &SourceSpan,
     ) -> Value {
         if args.iter().any(Value::is_unresolved) {
@@ -707,13 +748,18 @@ impl<'a> ExecCtx<'a> {
                 span,
             );
         }
-        let data = StructData::new(name, layout, args);
+        let data = StructData::new(name, layout, std::mem::take(args));
         self.containers.track_struct(&data);
         self.check_memory();
         Value::StructInstance(data)
     }
 
-    fn invoke_user_function(&mut self, f: &Routine, args: Vec<Value>, span: &SourceSpan) -> Value {
+    fn invoke_user_function(
+        &mut self,
+        f: &Routine,
+        args: &mut Vec<Value>,
+        span: &SourceSpan,
+    ) -> Value {
         if self.pass.call_sites.len() >= MAX_CALL_DEPTH {
             self.stop_pass(
                 format!("Maximum function recursion depth ({MAX_CALL_DEPTH}) exceeded"),
@@ -727,7 +773,7 @@ impl<'a> ExecCtx<'a> {
         self.pass.call_sites.push(span.clone());
         self.pass.function_depth += 1;
         let result = self.in_transient_scope(f.def_scope, |ctx, frame| {
-            for (param, value) in f.params.iter().zip(args) {
+            for (param, value) in f.params.iter().zip(args.drain(..)) {
                 ctx.declare_var(frame, param, Variable::new(value, false), span);
             }
             ctx.exec_stmts(&f.body);
