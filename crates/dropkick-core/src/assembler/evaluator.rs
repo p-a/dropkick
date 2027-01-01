@@ -689,14 +689,20 @@ impl<'a> ExecCtx<'a> {
     /// even if intermediate names also exist as numeric labels.
     pub(super) fn try_resolve_scope_chain(&self, expr: &Expr) -> Option<ScopeId> {
         match &expr.kind {
-            ExprKind::Ident { name, root } if self.names.uses(name).scope => self
-                .scope_chain(*root)
-                .find_map(|id| self.live_child(id, name)),
+            ExprKind::Ident { name, root } => self.visible_scope(name, *root),
             ExprKind::Member { object, field } => {
                 self.live_child(self.try_resolve_scope_chain(object)?, field)
             }
             _ => None,
         }
+    }
+
+    pub(super) fn visible_scope(&self, name: &Name, root: bool) -> Option<ScopeId> {
+        if !self.names.uses(name).scope {
+            return None;
+        }
+        self.scope_chain(root)
+            .find_map(|id| self.live_child(id, name))
     }
 
     fn eval_member(&mut self, obj: &Value, field: &Name, span: &SourceSpan) -> Value {

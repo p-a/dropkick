@@ -10,8 +10,13 @@ use super::*;
 use crate::picture::PictureData;
 use crate::value::{ListData, StructData, StructLayout};
 
-/// Run this many iterations first: a plan does not pay for itself in a shorter loop.
-pub(super) const ITERATIONS_BEFORE_PLAN: usize = 4;
+/// Run this many iterations first: a plan does not pay for itself in a shorter loop, unless that
+/// loop runs again.
+const ITERATIONS_BEFORE_PLAN: usize = 4;
+/// A shorter loop waits for twice as many after each plan that was of no use, up to this.
+const MAX_ITERATIONS_BEFORE_PLAN: usize = 1024;
+/// A program can have any number of loops, but only so many can keep their plans.
+const MAX_KNOWN_LOOPS: usize = 1024;
 const MAX_STATEMENTS: usize = 64;
 const MAX_OPS: usize = 512;
 /// Nested `.if` bodies, and operators in one expression.
@@ -46,6 +51,167 @@ pub(super) fn number_op(op: BinaryOp, a: f64, b: f64) -> f64 {
         BinaryOp::LogAnd => truth(a != 0.0 && b != 0.0),
         BinaryOp::LogOr => truth(a != 0.0 || b != 0.0),
     }
+}
+
+/// What is known about a loop since it ran before in this pass.
+pub(super) struct KnownLoop {
+    /// The iterations without a plan since the last attempt to make one.
+    iterations: usize,
+    /// How many there must be before the next attempt, if no run is long enough by itself.
+    wait: usize,
+    /// No plan can run it.
+    is_unfit: bool,
+    plan: Option<Box<NumericLoop>>,
+}
+
+/// Decides when a loop that runs gets a plan, and keeps that for the next time.
+pub(super) struct Planner {
+    id: usize,
+    plan: Option<Box<NumericLoop>>,
+    /// As in `KnownLoop`, and those of this run alone.
+    iterations: usize,
+    iterations_now: usize,
+    wait: usize,
+    is_unfit: bool,
+    /// Once for each time the loop runs, as making a plan can be in vain.
+    has_tried: bool,
+    /// A plan from an earlier run got to the end of the loop or its body.
+    was_useful: bool,
+    /// The plan did not get to the end. Another may do better next time.
+    gave_up: bool,
+}
+
+impl Planner {
+    pub(super) fn new(ctx: &mut ExecCtx, statement: &SourceSpan) -> Self {
+        let id = std::ptr::from_ref(statement) as usize;
+        // The loop can run again inside itself, and then needs a plan of its own
+        let (iterations, wait, is_unfit, plan) =
+            ctx.pass
+                .loops
+                .get_mut(&id)
+                .map_or((0, ITERATIONS_BEFORE_PLAN, false, None), |known| {
+                    (
+                        known.iterations,
+                        known.wait,
+                        known.is_unfit,
+                        known.plan.take(),
+                    )
+                });
+        let mut planner = Self {
+            id,
+            plan,
+            iterations,
+            iterations_now: 0,
+            wait,
+            is_unfit,
+            has_tried: is_unfit,
+            was_useful: false,
+            gave_up: false,
+        };
+        if planner.plan.as_ref().is_some_and(|plan| plan.is_whole) {
+            planner.can_run(ctx);
+        }
+        planner
+    }
+
+    /// Whether all names in the plan still mean the same. Otherwise another plan may do better,
+    /// but not if this one was made for this run of the loop.
+    fn can_run(&mut self, ctx: &mut ExecCtx) -> bool {
+        let fits = self.plan.as_mut().is_some_and(|plan| plan.rebind(ctx));
+        if !fits && !self.has_tried {
+            self.plan = None;
+            self.wait_longer();
+        }
+        fits
+    }
+
+    fn wait_longer(&mut self) {
+        self.wait = (self.wait * 2).min(MAX_ITERATIONS_BEFORE_PLAN);
+    }
+
+    /// Make a plan if the loop has run often enough.
+    pub(super) fn prepare(
+        &mut self,
+        ctx: &mut ExecCtx,
+        cond: Option<&Expr>,
+        steps: &[Expr],
+        body: &[Stmt],
+    ) {
+        let has_waited =
+            self.iterations_now >= ITERATIONS_BEFORE_PLAN || self.iterations >= self.wait;
+        if self.plan.is_some() || self.has_tried || !has_waited {
+            return;
+        }
+        self.has_tried = true;
+        self.iterations = 0;
+        // Keep the planning work bounded, and turn down most other loops without any
+        self.is_unfit =
+            body.len() > MAX_STATEMENTS || !body.iter().all(|stmt| only_calculates(stmt, 0));
+        if !self.is_unfit {
+            self.plan = NumericLoop::prepare(ctx, cond, steps, body).map(Box::new);
+        }
+        if self.plan.is_none() {
+            self.wait_longer();
+        }
+    }
+
+    /// Run the rest of the loop, or as much as the plan can. True if the loop is over.
+    pub(super) fn run_loop(&mut self, ctx: &mut ExecCtx, iterations: &mut usize) -> bool {
+        let Some(plan) = self.plan.as_mut().filter(|plan| plan.is_whole) else {
+            return false;
+        };
+        let outcome = plan.run(ctx, iterations);
+        if outcome == Outcome::GaveUp {
+            self.plan = None;
+            self.wait_longer();
+        }
+        self.was_useful |= outcome == Outcome::Finished && !self.has_tried;
+        outcome == Outcome::Finished
+    }
+
+    /// Run the body once if there is a plan for it. Otherwise it has to run without one.
+    pub(super) fn run_body(&mut self, ctx: &mut ExecCtx) -> bool {
+        // The condition and the steps can have defined other names since the last time
+        let is_ready = self.plan.as_ref().is_some_and(|plan| !plan.is_whole) && self.can_run(ctx);
+        let plan = self.plan.as_mut().filter(|_| is_ready);
+        let outcome = plan.map(|plan| plan.run(ctx, &mut 0));
+        let has_run = outcome == Some(Outcome::Finished);
+        self.was_useful |= has_run && !self.has_tried;
+        self.gave_up |= outcome == Some(Outcome::GaveUp);
+        self.iterations += usize::from(!has_run);
+        self.iterations_now += usize::from(!has_run);
+        has_run
+    }
+
+    /// The loop is over.
+    pub(super) fn keep(mut self, ctx: &mut ExecCtx) {
+        if self.gave_up {
+            self.plan = None;
+            self.wait_longer();
+        } else if self.was_useful {
+            self.wait = ITERATIONS_BEFORE_PLAN;
+        }
+        let loops = &mut ctx.pass.loops;
+        if loops.len() >= MAX_KNOWN_LOOPS && !loops.contains_key(&self.id) {
+            return;
+        }
+        if let Some(plan) = &mut self.plan {
+            plan.release();
+        }
+        let known = KnownLoop {
+            iterations: self.iterations,
+            wait: self.wait,
+            is_unfit: self.is_unfit,
+            plan: self.plan,
+        };
+        loops.insert(self.id, known);
+    }
+}
+
+/// The evaluator checks these limits at every call and expression.
+fn has_room_for_calls(ctx: &ExecCtx) -> bool {
+    ctx.pass.eval_depth + 4 * MAX_DEPTH * (MAX_CALLS + 1) < MAX_EVAL_DEPTH
+        && ctx.pass.call_sites.len() + MAX_CALLS < MAX_CALL_DEPTH
 }
 
 /// Whether the statement could be part of a plan, as far as its syntax tells.
@@ -201,6 +367,8 @@ struct Binding {
     visible: bool,
     /// Every iteration looks it up.
     is_noted: bool,
+    /// The condition does so, even if there is no iteration.
+    in_condition: bool,
     /// A branch has looked it up.
     was_read: bool,
 }
@@ -215,13 +383,41 @@ struct Call {
     returns: Vec<usize>,
 }
 
+/// A name that the plan has looked up. It can mean something else when the loop runs again.
+struct Use {
+    /// Where the search began: in this scope around a function, or else in that of the loop.
+    scope: Option<ScopeId>,
+    name: Name,
+    meaning: Meaning,
+}
+
+enum Meaning {
+    /// The value of this binding.
+    Binding(usize),
+    /// Not a scope, so that `name.field` is about a value.
+    NoScope,
+    /// What a call with this number of arguments calls.
+    Function(usize, Rc<Routine>),
+    Math(usize, MathFunction),
+}
+
 struct LoopList {
-    data: Rc<ListData>,
+    /// `None` while the loop does not run.
+    data: Option<Rc<ListData>>,
     written: bool,
 }
 
+impl LoopList {
+    fn data(&self) -> &ListData {
+        match &self.data {
+            Some(data) => data,
+            None => unreachable!("a loop that runs has its lists"),
+        }
+    }
+}
+
 struct LoopStruct {
-    /// `None` for an element of a list while the plan does not run.
+    /// `None` while the loop does not run, and for an element of a list also between runs of the plan.
     data: Option<Rc<StructData>>,
     layout: Rc<StructLayout>,
     is_element: bool,
@@ -284,7 +480,7 @@ enum Misfit {
 }
 
 #[derive(PartialEq, Eq)]
-pub(super) enum Outcome {
+enum Outcome {
     Finished,
     /// Nothing was done. `exec_loop` has to run the next iteration.
     Skipped,
@@ -292,7 +488,8 @@ pub(super) enum Outcome {
     GaveUp,
 }
 
-pub(super) struct NumericLoop {
+struct NumericLoop {
+    uses: Vec<Use>,
     bindings: Vec<Binding>,
     registers: Vec<f64>,
     lists: Vec<LoopList>,
@@ -312,11 +509,20 @@ pub(super) struct NumericLoop {
     calls: Vec<Call>,
     call_count: usize,
     /// The plan covers the condition and the steps as well, and runs until the loop ends.
-    pub(super) is_whole: bool,
+    is_whole: bool,
     /// What the constants in the body take if all of them exist at the same time.
     constant_bytes: usize,
     /// An operation can fail, and then the iteration is undone.
     can_fail: bool,
+    /// The loop is in a function, where it can use `.return`.
+    in_function: bool,
+    /// What comes after this point in the loop may not run, because of a `.return`.
+    may_have_returned: bool,
+    in_condition: bool,
+    /// Since it began to run this time, the loop has looked up all names that it always does.
+    has_noted: bool,
+    /// The registers have the current values of the variables.
+    is_loaded: bool,
     /// The registers at the start of the iteration, if it can fail.
     saved: Vec<f64>,
     /// The changes to lists in this iteration.
@@ -324,18 +530,13 @@ pub(super) struct NumericLoop {
 }
 
 impl NumericLoop {
-    pub(super) fn prepare(
+    fn prepare(
         ctx: &mut ExecCtx,
         cond: Option<&Expr>,
         steps: &[Expr],
         body: &[Stmt],
     ) -> Option<Self> {
-        // Keep the planning work bounded, and turn down most other loops without any
-        if body.len() > MAX_STATEMENTS
-            || !body.iter().all(|stmt| only_calculates(stmt, 0))
-            || ctx.pass.eval_depth + 4 * MAX_DEPTH * (MAX_CALLS + 1) >= MAX_EVAL_DEPTH
-            || ctx.pass.call_sites.len() + MAX_CALLS >= MAX_CALL_DEPTH
-        {
+        if !has_room_for_calls(ctx) {
             return None;
         }
         if cond.is_none_or(|c| is_calculation(c, 0)) && steps.iter().all(is_assignment) {
@@ -353,6 +554,7 @@ impl NumericLoop {
 
     fn new(ctx: &ExecCtx, is_whole: bool) -> Self {
         Self {
+            uses: Vec::with_capacity(8),
             bindings: Vec::with_capacity(8),
             registers: Vec::with_capacity(32),
             lists: Vec::new(),
@@ -369,6 +571,11 @@ impl NumericLoop {
             is_whole,
             constant_bytes: 0,
             can_fail: false,
+            in_function: ctx.pass.function_depth > 0,
+            may_have_returned: false,
+            in_condition: false,
+            has_noted: false,
+            is_loaded: false,
             saved: Vec::new(),
             undo: Vec::new(),
         }
@@ -382,9 +589,11 @@ impl NumericLoop {
         body: &[Stmt],
     ) -> Result<(), Misfit> {
         self.ops.push(Op::Begin);
+        self.in_condition = true;
         let exit = cond
             .map(|cond| self.condition(ctx, cond, 0).ok_or(Misfit::Control))
             .transpose()?;
+        self.in_condition = false;
         self.ops.push(Op::Enter);
         self.statements(ctx, body, 0).ok_or(Misfit::Body)?;
         steps
@@ -476,8 +685,9 @@ impl NumericLoop {
                     let result = self.expr(ctx, value, 0)?;
                     if !self.calls.is_empty() {
                         self.return_from_call(result)?;
-                    } else if ctx.pass.function_depth > 0 {
+                    } else if self.in_function {
                         self.ops.push(Op::Return(result.register, result.kind));
+                        self.may_have_returned = true;
                     } else {
                         return None;
                     }
@@ -539,6 +749,7 @@ impl NumericLoop {
             written: true,
             visible: true,
             is_noted: false,
+            in_condition: false,
             was_read: false,
         })?;
         Some(())
@@ -601,23 +812,11 @@ impl NumericLoop {
             self.note(index);
             return Some(index);
         }
-        let (owner, value) = ctx.scope_chain(false).find_map(|id| {
-            let scope = &ctx.names.scopes[id];
-            if let Some(var) = scope.vars.get(name) {
-                return Some(Some((Some(id), &var.value)));
-            }
-            if let Some(symbol) = scope.symbols.get(name) {
-                // A step outside the plan can declare a variable with the name of a built-in constant
-                let is_known = !symbol.forward
-                    && (symbol.defined_pass == ctx.pass.number
-                        || (symbol.defined_pass == 0 && self.is_whole));
-                return Some(is_known.then_some((None, &symbol.value)));
-            }
-            scope.children.contains_key(name).then_some(None)
-        })??;
+        let (owner, value) = self.look_up(ctx, name)?;
         // A function and the loop can use the same variable, under names of their own
         let known = |b: &Binding| owner.is_some() && b.owner == owner && b.name == *name;
         if let Some(index) = self.bindings.iter().position(known) {
+            self.add_use(name, Meaning::Binding(index));
             self.note(index);
             return Some(index);
         }
@@ -626,7 +825,7 @@ impl NumericLoop {
             // list, and the plan must not keep the old one in memory.
             Value::List(list) if !ctx.strict_kickass && self.is_whole => {
                 self.lists.push(LoopList {
-                    data: list.clone(),
+                    data: Some(list.clone()),
                     written: false,
                 });
                 (Kind::List, (self.lists.len() - 1) as f64)
@@ -649,10 +848,133 @@ impl NumericLoop {
             written: false,
             visible: true,
             is_noted: false,
+            in_condition: false,
             was_read: false,
         })?;
+        self.add_use(name, Meaning::Binding(index));
         self.note(index);
         Some(index)
+    }
+
+    /// The value of a name from outside the loop body, and the scope it is in if it is a variable.
+    fn look_up<'c>(&self, ctx: &'c ExecCtx, name: &Name) -> Option<(Option<ScopeId>, &'c Value)> {
+        ctx.scope_chain(false).find_map(|id| {
+            let scope = &ctx.names.scopes[id];
+            if let Some(var) = scope.vars.get(name) {
+                return Some(Some((Some(id), &var.value)));
+            }
+            if let Some(symbol) = scope.symbols.get(name) {
+                // A step outside the plan can declare a variable with the name of a built-in constant
+                let is_known = !symbol.forward
+                    && (symbol.defined_pass == ctx.pass.number
+                        || (symbol.defined_pass == 0 && self.is_whole));
+                return Some(is_known.then_some((None, &symbol.value)));
+            }
+            scope.children.contains_key(name).then_some(None)
+        })?
+    }
+
+    fn add_use(&mut self, name: &Name, meaning: Meaning) {
+        let scope = self.calls.last().map(|call| call.routine.def_scope);
+        self.uses.push(Use {
+            scope,
+            name: name.clone(),
+            meaning,
+        });
+    }
+
+    /// Get ready for another run of the plan. False if a name no longer means the same.
+    fn rebind(&mut self, ctx: &mut ExecCtx) -> bool {
+        if !has_room_for_calls(ctx) || self.in_function != (ctx.pass.function_depth > 0) {
+            return false;
+        }
+        self.has_noted = false;
+        self.is_loaded = true;
+        let mut is_bound = [false; MAX_BINDINGS];
+        let loop_scope = ctx.names.current_scope;
+        let uses = std::mem::take(&mut self.uses);
+        let is_same = uses.iter().all(|used| {
+            ctx.names.current_scope = used.scope.unwrap_or(loop_scope);
+            self.means_the_same(ctx, used, &mut is_bound)
+        });
+        ctx.names.current_scope = loop_scope;
+        self.uses = uses;
+        is_same
+    }
+
+    fn means_the_same(
+        &mut self,
+        ctx: &ExecCtx,
+        used: &Use,
+        is_bound: &mut [bool; MAX_BINDINGS],
+    ) -> bool {
+        let name = &used.name;
+        match &used.meaning {
+            Meaning::NoScope => ctx.visible_scope(name, false).is_none(),
+            Meaning::Function(args, routine) => ctx
+                .function_from(ctx.names.current_scope, true, name, Some(*args))
+                .is_some_and(|found| Rc::ptr_eq(&found, routine)),
+            Meaning::Math(args, function) => {
+                ctx.visible_math_function(name, *args) == Some(*function)
+            }
+            &Meaning::Binding(index) => {
+                let Some((owner, value)) = self.look_up(ctx, name) else {
+                    return false;
+                };
+                if is_bound[index] {
+                    return self.bindings[index].owner == owner;
+                }
+                // Two variables must not have become one
+                let is_taken = || {
+                    self.bindings
+                        .iter()
+                        .zip(is_bound.iter())
+                        .any(|(b, &is_bound)| is_bound && b.owner == owner && b.name == *name)
+                };
+                if owner.is_some() != self.bindings[index].is_variable
+                    || (owner.is_some() && is_taken())
+                    || !self.load(index, value)
+                {
+                    return false;
+                }
+                let is_forward = |id| ctx.names.scopes[id].vars[name].forward;
+                self.is_loaded &= !owner.is_some_and(is_forward);
+                self.bindings[index].owner = owner;
+                is_bound[index] = true;
+                true
+            }
+        }
+    }
+
+    /// Put the value of a binding in its register. False if it is of another kind than before.
+    fn load(&mut self, binding: usize, value: &Value) -> bool {
+        let Operand { register, kind } = self.bindings[binding].operand;
+        let register = &mut self.registers[usize::from(register)];
+        match (kind, value) {
+            (Kind::List, Value::List(list)) => {
+                self.lists[*register as usize].data = Some(list.clone());
+            }
+            (Kind::Struct, Value::StructInstance(data))
+                if Rc::ptr_eq(data.layout(), &self.structs[*register as usize].layout) =>
+            {
+                self.structs[*register as usize].data = Some(data.clone());
+            }
+            (Kind::Picture, Value::Picture(picture)) => {
+                self.pictures[*register as usize] = picture.clone();
+            }
+            _ => match Kind::of(value) {
+                Some((found, n)) if found == kind => *register = n,
+                _ => return false,
+            },
+        }
+        true
+    }
+
+    /// Lists and structs count towards the memory limit, so a plan that is kept must not hold them.
+    /// Pictures stay in memory anyway.
+    fn release(&mut self) {
+        self.lists.iter_mut().for_each(|list| list.data = None);
+        self.structs.iter_mut().for_each(|s| s.data = None);
     }
 
     fn add_struct(&mut self, data: &Rc<StructData>, is_element: bool) -> Option<u16> {
@@ -679,16 +1001,17 @@ impl NumericLoop {
         (index < MAX_BINDINGS).then_some(index)
     }
 
-    /// A lookup can make a constant that is defined later visible to the next pass. The first
-    /// iterations have run without a plan, and that covers all lookups except those in branches.
+    /// A lookup can make a constant that is defined later visible to the next pass. `run` notes those
+    /// that every iteration does, and an operation the others.
     fn note(&mut self, index: usize) {
         let binding = &mut self.bindings[index];
         self.lookups.push(index as u16);
         if binding.is_noted {
             return;
         }
-        if self.branches == 0 {
+        if self.branches == 0 && !self.may_have_returned {
             binding.is_noted = true;
+            binding.in_condition = self.in_condition;
         } else {
             self.ops.push(Op::Note(index as u16));
         }
@@ -884,6 +1207,9 @@ impl NumericLoop {
         if ctx.try_resolve_scope_chain(expr).is_some() {
             return None;
         }
+        if let ExprKind::Ident { name, .. } = &expr.kind {
+            self.add_use(name, Meaning::NoScope);
+        }
         self.value(ctx, expr, depth)
     }
 
@@ -957,7 +1283,11 @@ impl NumericLoop {
                 }
                 self.can_fail = true;
                 // Most lists hold values of one kind
-                let first = self.lists[usize::from(list)].data.borrow().first().cloned();
+                let first = self.lists[usize::from(list)]
+                    .data()
+                    .borrow()
+                    .first()
+                    .cloned();
                 if let Some(Value::StructInstance(data)) = &first {
                     let element = self.add_struct(data, true)?;
                     self.ops.push(Op::Element(element, list, index.register));
@@ -1043,9 +1373,11 @@ impl NumericLoop {
         };
         let start = ctx.lookup_start(false);
         if let Some(routine) = ctx.function_from(start, true, name, Some(args.len())) {
+            self.add_use(name, Meaning::Function(args.len(), routine.clone()));
             return self.call_function(ctx, routine, args, depth);
         }
         let function = ctx.visible_math_function(name, args.len())?;
+        self.add_use(name, Meaning::Math(args.len(), function));
         let mut operands = [0; 2];
         for (arg, operand) in args.iter().zip(&mut operands) {
             let value = self.expr(ctx, arg, depth)?;
@@ -1130,6 +1462,7 @@ impl NumericLoop {
                 written: true,
                 visible: true,
                 is_noted: false,
+                in_condition: false,
                 was_read: false,
             })?;
         }
@@ -1174,49 +1507,35 @@ impl NumericLoop {
     }
 
     /// Run the whole loop, or the body once. `iterations` counts those of this loop so far.
-    pub(super) fn run(&mut self, ctx: &mut ExecCtx, iterations: &mut usize) -> Outcome {
+    fn run(&mut self, ctx: &mut ExecCtx, iterations: &mut usize) -> Outcome {
+        // Only the first time after `rebind`: then other statements can change the variables
+        let is_loaded = std::mem::take(&mut self.is_loaded);
         // The plan makes no scopes or symbols, so near a limit it could run where they don't fit
         if ctx.names.scopes.count() + 2 * MAX_DEPTH * (MAX_CALLS + 1) >= MAX_SCOPES
             || !ctx.budget.has_memory_for(self.constant_bytes)
         {
             return Outcome::Skipped;
         }
-        // Condition and steps outside the plan may have changed anything. Bail out before any
+        // Statements that ran without the plan may have changed the variables. Bail out before any
         // writes if a variable got another type or depends on a later definition.
-        for binding in &self.bindings {
-            if let Some(id) = binding.owner {
-                let value = ctx.names.scopes[id]
-                    .vars
-                    .get(&binding.name)
-                    .filter(|var| !var.forward)
-                    .map(|var| &var.value);
-                let register = &mut self.registers[usize::from(binding.operand.register)];
-                match (value, value.and_then(Kind::of)) {
-                    (_, Some((kind, n))) if kind == binding.operand.kind => *register = n,
-                    (Some(Value::List(list)), _) if binding.operand.kind == Kind::List => {
-                        self.lists[*register as usize].data = list.clone();
-                    }
-                    (Some(Value::StructInstance(data)), _)
-                        if binding.operand.kind == Kind::Struct
-                            && Rc::ptr_eq(
-                                data.layout(),
-                                &self.structs[*register as usize].layout,
-                            ) =>
-                    {
-                        self.structs[*register as usize].data = Some(data.clone());
-                    }
-                    (Some(Value::Picture(picture)), _) if binding.operand.kind == Kind::Picture => {
-                        self.pictures[*register as usize] = picture.clone();
-                    }
-                    _ => return Outcome::Skipped,
-                }
-            }
+        let is_loaded = is_loaded
+            || (0..self.bindings.len()).all(|index| {
+                let binding = &self.bindings[index];
+                let Some(id) = binding.owner else {
+                    return true;
+                };
+                let var = ctx.names.scopes[id].vars.get(&binding.name);
+                var.is_some_and(|var| !var.forward && self.load(index, &var.value))
+            });
+        if !is_loaded {
+            return Outcome::Skipped;
         }
-        if self
-            .lists
-            .iter()
-            .any(|list| list.data.depends_on_later() || (list.written && list.data.is_locked()))
-        {
+        let can_use = |list: &LoopList| {
+            list.data
+                .as_ref()
+                .is_some_and(|data| !data.depends_on_later() && !(list.written && data.is_locked()))
+        };
+        if !self.lists.iter().all(can_use) {
             return Outcome::Skipped;
         }
         // Calls count as iterations of the pass
@@ -1282,11 +1601,11 @@ impl NumericLoop {
                 }
                 Op::Copy(to, from) => registers[usize::from(to)] = get(registers, from),
                 Op::Size(to, list) => {
-                    let size = self.lists[usize::from(list)].data.borrow().len();
+                    let size = self.lists[usize::from(list)].data().borrow().len();
                     registers[usize::from(to)] = size as f64;
                 }
                 Op::Get(to, list, index, kind) => {
-                    let items = self.lists[usize::from(list)].data.borrow();
+                    let items = self.lists[usize::from(list)].data().borrow();
                     let item = usize::try_from(get(registers, index) as i64)
                         .ok()
                         .and_then(|i| items.get(i))
@@ -1298,7 +1617,7 @@ impl NumericLoop {
                 }
                 Op::Set(list, index, value, kind) => {
                     let value = kind.value(get(registers, value));
-                    let mut items = self.lists[usize::from(list)].data.borrow_mut();
+                    let mut items = self.lists[usize::from(list)].data().borrow_mut();
                     let index = usize::try_from(get(registers, index) as i64).ok();
                     let Some((index, item)) = index.and_then(|i| Some((i, items.get_mut(i)?)))
                     else {
@@ -1308,7 +1627,7 @@ impl NumericLoop {
                     self.undo.push(Undo::Set(list, index, old));
                 }
                 Op::Add(list, value, kind) => {
-                    let data = &self.lists[usize::from(list)].data;
+                    let data = self.lists[usize::from(list)].data();
                     if data.borrow().len() >= MAX_LIST_SIZE {
                         break Outcome::GaveUp;
                     }
@@ -1334,7 +1653,7 @@ impl NumericLoop {
                     registers[usize::from(to)] = self.pictures[usize::from(picture)].height as f64;
                 }
                 Op::Element(to, list, index) => {
-                    let items = self.lists[usize::from(list)].data.borrow();
+                    let items = self.lists[usize::from(list)].data().borrow();
                     let item = usize::try_from(get(registers, index) as i64)
                         .ok()
                         .and_then(|i| items.get(i));
@@ -1414,10 +1733,17 @@ impl NumericLoop {
                 var.value = kind.value(self.registers[usize::from(register)]);
             }
         }
-        for binding in self.bindings.iter_mut().filter(|b| b.was_read) {
-            binding.was_read = false;
-            ctx.note_lookup(&binding.name, false);
+        let has_run = entered > 0 || (!self.is_whole && outcome == Outcome::Finished);
+        let is_over = outcome == Outcome::Finished;
+        for binding in &mut self.bindings {
+            let is_first = !self.has_noted
+                && binding.is_noted
+                && (has_run || (is_over && binding.in_condition));
+            if std::mem::take(&mut binding.was_read) || is_first {
+                ctx.note_lookup(&binding.name, false);
+            }
         }
+        self.has_noted |= has_run;
         ctx.budget.add_iterations(entered + called);
         *iterations += entered;
         if keeps_scopes {
@@ -1442,12 +1768,12 @@ impl NumericLoop {
         for change in self.undo.drain(..).rev() {
             match change {
                 Undo::Add(list) => {
-                    let data = &self.lists[usize::from(list)].data;
+                    let data = self.lists[usize::from(list)].data();
                     data.borrow_mut().pop();
                     data.shrink();
                 }
                 Undo::Set(list, index, old) => {
-                    self.lists[usize::from(list)].data.borrow_mut()[index] = old;
+                    self.lists[usize::from(list)].data().borrow_mut()[index] = old;
                 }
             }
         }
