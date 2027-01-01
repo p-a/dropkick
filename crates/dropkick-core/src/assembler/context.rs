@@ -2,6 +2,7 @@
 //! and ResourceBudget reset their per-pass fields while retaining reusable allocations.
 //! Scope definitions, cached assets and plugin registrations survive until the build ends.
 use super::budget::ResourceBudget;
+use super::stdlib::MathFunction;
 use super::*;
 
 pub(super) struct ContainerCheck {
@@ -162,6 +163,21 @@ pub(super) struct ScopeState {
     pub(super) shadowed_symbols: Vec<(Name, Value)>,
     pub(super) shadowed_routines: Vec<(RoutineKind, Name, Rc<Routine>)>,
     pub(super) next_serial: u64,
+    /// By the index of a name, what it has been defined as in any scope since the build began.
+    /// Most calls are of built-in functions, and need no search for a definition then. The
+    /// program holds its names during the whole build, so their indices are not used again.
+    pub(super) uses: Vec<NameUses>,
+    /// An empty table for the variables of the next scope, so that its memory is used again.
+    pub(super) spare_vars: NameMap<Variable>,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct NameUses {
+    pub(super) function: bool,
+    pub(super) structure: bool,
+    pub(super) scope: bool,
+    /// The built-in math function that it was last called as, and with how many arguments.
+    pub(super) math: Option<(usize, Option<MathFunction>)>,
 }
 
 #[derive(Default)]

@@ -55,7 +55,7 @@ mod scopes;
 mod segments;
 mod statements;
 mod stdlib;
-use context::ExecCtx;
+use context::{ExecCtx, NameUses};
 use scopes::{build_symbol_tree, SymbolKind};
 use stdlib::populate_builtin_constants;
 

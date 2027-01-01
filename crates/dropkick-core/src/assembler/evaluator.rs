@@ -1,10 +1,42 @@
 use super::numeric_loop::number_op;
-use super::stdlib::{is_builtin, math_function, MathFunction};
+use super::stdlib::{is_builtin, math_function, pure_math, MathFunction};
 use super::*;
+use crate::value::Text;
 use std::borrow::Cow;
+
+// The stack of the WebAssembly build has a fixed size. Functions marked `inline(never)` for it
+// would otherwise take room in every level of a recursive script.
 
 /// Longer argument lists are not kept for later calls.
 const MAX_KEPT_ARGUMENTS: usize = 8;
+/// Room in a new list, so that most calls can use it.
+const MIN_KEPT_ARGUMENTS: usize = 4;
+
+/// Whether `simple_number` may know the value.
+fn is_simple(expr: &Expr) -> bool {
+    matches!(
+        expr.kind,
+        ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Ident { .. } | ExprKind::Member { .. }
+    )
+}
+
+/// Whether `number_binary` knows the operator.
+fn has_number_result(op: BinaryOp) -> bool {
+    use BinaryOp::*;
+    !matches!(op, Mod | Eq | Ne | LogAnd | LogOr)
+}
+
+/// `a op b` for the operators that cannot fail.
+fn number_binary(op: BinaryOp, a: f64, b: f64) -> Option<Value> {
+    use BinaryOp::*;
+    match op {
+        Add | Sub | Mul | Div | Shl | Shr | BitAnd | BitOr | BitXor => {
+            Some(Value::Number(number_op(op, a, b)))
+        }
+        Lt | Le | Gt | Ge => Some(Value::Bool(number_op(op, a, b) != 0.0)),
+        Mod | Eq | Ne | LogAnd | LogOr => None,
+    }
+}
 
 impl<'a> ExecCtx<'a> {
     /// Side-effecting operations must not use a substitute path or key on failure.
@@ -126,11 +158,24 @@ impl<'a> ExecCtx<'a> {
         }
     }
 
+    /// Run `f` one level deeper, with enough stack. Statements and expressions that contain or
+    /// call each other all come through here, so that no level goes without its check.
+    pub(super) fn nested<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        self.pass.eval_depth += 1;
+        let result = with_stack_at(self.pass.eval_depth, || f(self));
+        self.pass.eval_depth -= 1;
+        result
+    }
+
     pub(super) fn eval_expr(&mut self, expr: &Expr) -> Value {
         match &expr.kind {
             ExprKind::Int(v) => Value::Number(*v as f64),
             ExprKind::Float(v) => Value::Number(*v),
-            ExprKind::StringLit(s) => self.text(s.clone()),
+            ExprKind::StringLit(s) => {
+                let text = Text::copy(s, 0);
+                self.check_memory();
+                Value::String(text)
+            }
             ExprKind::CharLit(c) => {
                 Value::character(c.encode_utf16(&mut [0; 2])[0], self.memory.encoding)
             }
@@ -159,10 +204,7 @@ impl<'a> ExecCtx<'a> {
                     self.fatal("Statements and expressions are nested too deeply");
                     return Value::Unresolved;
                 }
-                self.pass.eval_depth += 1;
-                let value = with_stack(|| self.eval_compound(expr));
-                self.pass.eval_depth -= 1;
-                value
+                self.nested(|ctx| ctx.eval_compound(expr))
             }
         }
     }
@@ -174,6 +216,12 @@ impl<'a> ExecCtx<'a> {
                 self.eval_unary(*op, v, &expr.span)
             }
             ExprKind::Binary { op, left, right } => {
+                let simple = self
+                    .simple_binary(*op, left, right)
+                    .or_else(|| self.numbered_text(*op, left, right));
+                if let Some(value) = simple {
+                    return value;
+                }
                 let lv = self.eval_expr(left);
                 // Short-circuit logical ops
                 match (
@@ -210,6 +258,9 @@ impl<'a> ExecCtx<'a> {
                 prefix,
             } => self.eval_inc_dec(target, *inc, *prefix, &expr.span),
             ExprKind::Member { object, field } => {
+                if let Some(value) = self.simple_field(object, field) {
+                    return value;
+                }
                 // Walk arbitrarily deep scope chains (`outer.inner.leaf`) where intermediate
                 // scopes may also be numeric labels!
                 let obj = match self.try_resolve_scope_chain(object) {
@@ -292,7 +343,105 @@ impl<'a> ExecCtx<'a> {
         })
     }
 
+    #[inline]
     fn eval_binary(&mut self, op: BinaryOp, lv: Value, rv: Value, span: &SourceSpan) -> Value {
+        if let (&Value::Number(a), &Value::Number(b)) = (&lv, &rv) {
+            if let Some(value) = number_binary(op, a, b) {
+                return value;
+            }
+        }
+        self.eval_other_binary(op, lv, rv, span)
+    }
+
+    /// `a op b` where both are number literals or variables, which most operators in scripts are.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn simple_binary(&mut self, op: BinaryOp, left: &Expr, right: &Expr) -> Option<Value> {
+        // Nothing may be looked up before it is certain that both sides are evaluated
+        if !is_simple(left) || !is_simple(right) || !has_number_result(op) {
+            return None;
+        }
+        let (a, b) = (self.simple_number(left)?, self.simple_number(right)?);
+        number_binary(op, a, b)
+    }
+
+    /// A text literal followed by a whole number that is easy to get, such as a hashtable key.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn numbered_text(&mut self, op: BinaryOp, left: &Expr, right: &Expr) -> Option<Value> {
+        let ExprKind::StringLit(text) = &left.kind else {
+            return None;
+        };
+        if op != BinaryOp::Add || text.len() > MAX_STRING_LEN / 2 {
+            return None;
+        }
+        let number = match &right.kind {
+            ExprKind::Call { callee, args } if self.pass.eval_depth < MAX_EVAL_DEPTH => {
+                let ExprKind::Ident { name, .. } = &callee.kind else {
+                    return None;
+                };
+                match self.simple_math(name, args)? {
+                    Value::Number(n) => n,
+                    _ => return None,
+                }
+            }
+            _ => self.simple_number(right)?,
+        };
+        let whole = number as i32;
+        if f64::from(whole) != number {
+            return None;
+        }
+        let text = Text::with_integer(text, whole);
+        self.check_memory();
+        Some(Value::String(text))
+    }
+
+    /// The value of a number literal, or of a variable or a struct field that is a number.
+    fn simple_number(&mut self, expr: &Expr) -> Option<f64> {
+        match &expr.kind {
+            ExprKind::Int(v) => Some(*v as f64),
+            ExprKind::Float(v) => Some(*v),
+            ExprKind::Ident { name, root } => {
+                let Value::Number(n) = *self.plain_variable(name, *root)? else {
+                    return None;
+                };
+                self.note_lookup(name, *root);
+                Some(n)
+            }
+            // A field counts as a level. Close to the limit, the usual way reports the error
+            ExprKind::Member { object, field } if self.pass.eval_depth + 1 < MAX_EVAL_DEPTH => {
+                match self.simple_field(object, field)? {
+                    Value::Number(n) => Some(n),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// The field of a struct that is in a variable.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn simple_field(&mut self, object: &Expr, field: &Name) -> Option<Value> {
+        let ExprKind::Ident { name, root } = &object.kind else {
+            return None;
+        };
+        let Value::StructInstance(fields) = self.plain_variable(name, *root)? else {
+            return None;
+        };
+        let value = fields.get(fields.slot(field)?);
+        if matches!(value, Value::Forward(_)) {
+            return None;
+        }
+        self.note_lookup(name, *root);
+        Some(value)
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn eval_other_binary(
+        &mut self,
+        op: BinaryOp,
+        lv: Value,
+        rv: Value,
+        span: &SourceSpan,
+    ) -> Value {
         if lv.is_unresolved() || rv.is_unresolved() {
             return Value::Unresolved;
         }
@@ -339,7 +488,7 @@ impl<'a> ExecCtx<'a> {
                     Value::Number(n) => left.append_number(*n),
                     other => left.append(&self.script_text(other, span)),
                 };
-                drop(rv);
+                rv.recycle();
                 if text.len() > MAX_STRING_LEN {
                     return self.string_too_long(span);
                 }
@@ -435,7 +584,8 @@ impl<'a> ExecCtx<'a> {
                 };
                 self.pass.forward |= forward;
                 if !new.is_unresolved() {
-                    fields.set(slot, wrap_forward(new.clone(), forward));
+                    self.containers
+                        .set_field(&fields, slot, wrap_forward(new.clone(), forward));
                 }
                 new
             }
@@ -471,12 +621,15 @@ impl<'a> ExecCtx<'a> {
         {
             return None;
         }
+        if let Some(value) = self.simple_binary(*add, left, right) {
+            return Some((value, false));
+        }
         let outer = std::mem::take(&mut self.pass.forward);
-        self.pass.eval_depth += 1;
-        let lv = self.eval_expr(left);
-        let rv = self.eval_expr(right);
-        let value = self.eval_in_place(*add, target, lv, rv, &value.span);
-        self.pass.eval_depth -= 1;
+        let value = self.nested(|ctx| {
+            let lv = ctx.eval_expr(left);
+            let rv = ctx.eval_expr(right);
+            ctx.eval_in_place(*add, target, lv, rv, &value.span)
+        });
         let forward = self.pass.forward;
         self.pass.forward |= outer;
         Some((value, forward))
@@ -536,7 +689,7 @@ impl<'a> ExecCtx<'a> {
     /// even if intermediate names also exist as numeric labels.
     pub(super) fn try_resolve_scope_chain(&self, expr: &Expr) -> Option<ScopeId> {
         match &expr.kind {
-            ExprKind::Ident { name, root } => self
+            ExprKind::Ident { name, root } if self.names.uses(name).scope => self
                 .scope_chain(*root)
                 .find_map(|id| self.live_child(id, name)),
             ExprKind::Member { object, field } => {
@@ -651,14 +804,51 @@ impl<'a> ExecCtx<'a> {
                 })
             }
             ExprKind::Ident { name, root } => {
+                if let Some(value) = self.simple_math(name, args) {
+                    return value;
+                }
                 let start = self.lookup_start(*root);
                 self.with_args(args, |ctx, vals| {
                     ctx.call_user_function(start, true, name, vals, span)
+                        .or_else(|| ctx.number_function(name, vals))
                         .unwrap_or_else(|| ctx.eval_builtin_call(name, vals, span))
                 })
             }
             _ => self.fail_code(DiagnosticCode::TypeMismatch, "Invalid call target", span),
         }
+    }
+
+    /// Call a math function that has been called before with number literals or variables.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn simple_math(&mut self, name: &Name, args: &[Expr]) -> Option<Value> {
+        let uses = self.names.uses(name);
+        let (count, function) = uses.math?;
+        if uses.function || uses.structure || count != args.len() || !args.iter().all(is_simple) {
+            return None;
+        }
+        let mut number = |i: usize| args.get(i).map_or(Some(0.0), |arg| self.simple_number(arg));
+        let (a, b) = (number(0)?, number(1)?);
+        pure_math(function?, a, b).map(Value::Number)
+    }
+
+    /// The result of a math function, if all its arguments are numbers.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn number_function(&mut self, name: &Name, args: &[Value]) -> Option<Value> {
+        let number = |i: usize| match args.get(i) {
+            Some(&Value::Number(n)) => Some(n),
+            Some(_) => None,
+            None => Some(0.0),
+        };
+        let (a, b) = (number(0)?, number(1)?);
+        let function = match self.names.uses(name).math {
+            Some((count, function)) if count == args.len() => function,
+            _ => {
+                let function = math_function(name, args.len());
+                self.names.uses_mut(name).math = Some((args.len(), function));
+                function
+            }
+        };
+        pure_math(function?, a, b).map(Value::Number)
     }
 
     /// Evaluate the arguments for `call`. Their list is used again by later calls.
@@ -668,10 +858,12 @@ impl<'a> ExecCtx<'a> {
         call: impl FnOnce(&mut Self, &mut Vec<Value>) -> Value,
     ) -> Value {
         let mut values = self.argument_lists.pop().unwrap_or_default();
-        values.reserve_exact(args.len());
+        if !args.is_empty() {
+            values.reserve_exact(args.len().max(MIN_KEPT_ARGUMENTS));
+        }
         values.extend(args.iter().map(|arg| self.eval_arg(arg)));
         let result = call(self, &mut values);
-        values.clear();
+        values.drain(..).for_each(Value::recycle);
         if (1..=MAX_KEPT_ARGUMENTS).contains(&values.capacity()) {
             self.argument_lists.push(values);
         }
@@ -688,8 +880,14 @@ impl<'a> ExecCtx<'a> {
         args: &mut Vec<Value>,
         span: &SourceSpan,
     ) -> Option<Value> {
-        if let Some(f) = self.function_from(start, outer, name, Some(args.len())) {
-            return Some(self.invoke_user_function(&f, args, span));
+        let uses = self.names.uses(name);
+        if !uses.function && !uses.structure {
+            return None;
+        }
+        if uses.function {
+            if let Some(f) = self.function_from(start, outer, name, Some(args.len())) {
+                return Some(self.invoke_user_function(&f, args, span));
+            }
         }
         let layout = self
             .scopes_from(start, outer)
@@ -707,6 +905,10 @@ impl<'a> ExecCtx<'a> {
     /// The math function that a call of `name` runs, unless the program has its own.
     pub(super) fn visible_math_function(&self, name: &Name, args: usize) -> Option<MathFunction> {
         let function = math_function(name, args)?;
+        let uses = self.names.uses(name);
+        if !uses.function && !uses.structure {
+            return Some(function);
+        }
         let start = self.lookup_start(false);
         let is_replaced = self.function_from(start, true, name, None).is_some()
             || self
@@ -747,7 +949,7 @@ impl<'a> ExecCtx<'a> {
                 span,
             );
         }
-        let data = StructData::new(name, layout, std::mem::take(args));
+        let data = StructData::new(name, layout, args);
         self.containers.track_struct(&data);
         self.check_memory();
         Value::StructInstance(data)

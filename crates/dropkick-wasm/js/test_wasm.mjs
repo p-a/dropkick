@@ -429,3 +429,11 @@ console.log("PASS: seeded streams and shuffles");
   assert.deepEqual([...asm.assemble("recover.asm")],[0,16,42]);
   console.log("PASS: assembly trap restores files and options");
 }
+
+{
+  // The stack of the module has a fixed size, and must be enough for the deepest recursion
+  const deep = await DropkickWasm.instantiate(dropkickWasm);
+  deep.addFile("deep.asm", "*=$1000\n.macro m(n) {\n.if (n>0) {\n{\nm(n-1)\n}\n}\n}\nm(255)\n.byte 1");
+  assert.deepEqual([...deep.assemble("deep.asm")], [0, 16, 1]);
+  console.log("PASS: deepest macro recursion");
+}

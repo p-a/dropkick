@@ -51,11 +51,11 @@ impl<'a> ExecCtx<'a> {
             self.fatal("Statements and expressions are nested too deeply");
             return;
         }
-        self.pass.eval_depth += 1;
-        with_stack(|| self.exec_stmt_kind(stmt, previous));
-        self.pass.eval_depth -= 1;
+        self.nested(|ctx| ctx.exec_stmt_kind(stmt, previous));
     }
 
+    /// Statements that contain others come back here for each level, and the stack of the
+    /// WebAssembly build is small. So statements that need much room have their own function.
     fn exec_stmt_kind(&mut self, stmt: &Stmt, previous: Option<(&Name, bool)>) {
         let span = &stmt.span;
         match &stmt.kind {
@@ -130,30 +130,7 @@ impl<'a> ExecCtx<'a> {
                     self.in_scope(child, |ctx| ctx.exec_stmts(stmts));
                 }
             }
-            StmtKind::Define { names, body } => {
-                let mut exported = Vec::new();
-                self.in_anon_scope(self.names.current_scope, false, |ctx| {
-                    ctx.exec_stmts(body);
-                    let local = ctx.names.current_scope;
-                    for name in names {
-                        let outer = std::mem::take(&mut ctx.pass.forward);
-                        if let Some(value) = ctx.scope_member(local, name) {
-                            value.lock_graph(ctx.strict_kickass);
-                            exported.push((name, value, ctx.pass.forward));
-                        } else {
-                            ctx.error_code(
-                                DiagnosticCode::UnknownSymbol,
-                                format!("Define directive doesn't define '{name}'"),
-                                span,
-                            );
-                        }
-                        ctx.pass.forward |= outer;
-                    }
-                });
-                for (name, value, forward) in exported {
-                    self.define_symbol((name, false), value, SymbolKind::Constant, forward, span);
-                }
-            }
+            StmtKind::Define { names, body } => self.exec_define(names, body, span),
             StmtKind::ConstDecl { name, root, value } => {
                 let (v, forward) = self.eval_tracked(value);
                 self.define_symbol((name, *root), v, SymbolKind::Constant, forward, span);
@@ -356,89 +333,16 @@ impl<'a> ExecCtx<'a> {
                 start,
                 length,
             } => self.exec_import(*kind, path, start.as_ref(), length.as_ref(), span),
-            StmtKind::Encoding { name } => {
-                let v = self.eval_expr(name);
-                if v.is_unresolved() {
-                    self.pass.convergence.unresolved += 1;
-                    return;
-                }
-                let Some(s) = self.checked_text(&v, &name.span) else {
-                    return;
-                };
-                if let Some(enc) = TextEncoding::from_name(&s)
-                    .filter(|_| !self.strict_kickass || s == s.to_ascii_lowercase())
-                {
-                    self.memory.encoding = enc;
-                } else {
-                    self.error_code(
-                        DiagnosticCode::UnknownEncoding,
-                        format!("Unknown encoding '{s}'"),
-                        span,
-                    );
-                }
-            }
+            StmtKind::Encoding { name } => self.exec_encoding(name, span),
             StmtKind::Segment {
                 name,
                 params,
                 block_name,
-            } => {
-                if let Some(params) = params {
-                    let params = self.eval_segment_params(params, ParameterContext::Segment);
-                    self.define_segment(name, params, span);
-                }
-                self.switch_segment(name, span);
-                if let Some(expr) = block_name {
-                    let title = self.eval_text(expr);
-                    let is_virtual = self.memory.segments.get(name).is_some_and(|s| s.is_virtual);
-                    self.start_block(self.memory.output.pc, title, is_virtual);
-                }
-            }
-            StmtKind::SegmentDef { name, params } => {
-                let params = self.eval_segment_params(params, ParameterContext::Segment);
-                self.define_segment(name, params, span);
-            }
+            } => self.exec_segment(name, params.as_deref(), block_name.as_ref(), span),
+            StmtKind::SegmentDef { name, params } => self.exec_segment_def(name, params, span),
             StmtKind::Disk { params, rows } => self.exec_disk(params, rows, span),
-            StmtKind::SegmentOut { params } => {
-                let spec = self.eval_segment_params(params, ParameterContext::File);
-                if spec.name.is_some() || spec.format.is_some() {
-                    self.error_code(DiagnosticCode::UnknownParameter, "Unknown parameter", span);
-                    return;
-                }
-                let index = self.pass.embedded.len();
-                self.charge(std::mem::size_of::<(String, SegmentParams, SourceSpan)>());
-                self.pass
-                    .embedded
-                    .push((self.memory.current_segment.clone(), spec, span.clone()));
-                if let Some(data) = self.previous.embedded.get(index).cloned() {
-                    self.emit_bytes(&data);
-                }
-            }
-            StmtKind::FileOut { params } => {
-                let p = self.eval_segment_params(params, ParameterContext::File);
-                let Some(name) = p.name else {
-                    self.error_code(
-                        DiagnosticCode::MissingParameter,
-                        ".file directive requires a 'name' parameter",
-                        span,
-                    );
-                    return;
-                };
-                let format = p.format.unwrap_or_else(|| {
-                    if name.to_ascii_lowercase().ends_with(".bin") {
-                        OutputFormat::Bin
-                    } else {
-                        OutputFormat::Prg
-                    }
-                });
-                self.memory.file_outputs.push(FileOutSpec {
-                    imports: p.imports,
-                    name,
-                    segments: p.segments,
-                    format,
-                    rules: p.rules,
-                    span: span.clone(),
-                });
-            }
+            StmtKind::SegmentOut { params } => self.exec_segment_out(params, span),
+            StmtKind::FileOut { params } => self.exec_file_out(params, span),
             StmtKind::StructDef { name, layout } => self.define_struct(name, layout, span),
             StmtKind::EnumDef { entries } => self.exec_enum(entries, span),
             StmtKind::Print { expr, now } => self.exec_print(expr, *now),
@@ -472,27 +376,149 @@ impl<'a> ExecCtx<'a> {
                 self.exec_plugin(*kind, name.as_ref(), spec, span)
             }
             StmtKind::Modify { name, args, body } => self.exec_modify(name, args, body, span),
-            StmtKind::Cpu { selection } => {
-                let ExprKind::Ident { name, root: false } = &selection.kind else {
-                    self.error_code(DiagnosticCode::Syntax, "CPU must be an identifier", span);
-                    return;
-                };
-                if let Some(cpu) =
-                    Cpu::named(name).filter(|cpu| !self.strict_kickass || *cpu != Cpu::Mega)
-                {
-                    self.pass.cpu = cpu;
-                } else {
-                    self.error_code(
-                        DiagnosticCode::Syntax,
-                        format!("Invalid CPU name '{name}'"),
-                        span,
-                    );
-                }
-            }
+            StmtKind::Cpu { selection } => self.exec_cpu(selection, span),
             StmtKind::Break { cond } => self.debug_marker(false, cond.iter().map(Some), span),
             StmtKind::Watch { args } => {
                 self.debug_marker(true, args.iter().map(Option::as_ref), span)
             }
+        }
+    }
+
+    #[inline(never)]
+    fn exec_define(&mut self, names: &[Name], body: &[Stmt], span: &SourceSpan) {
+        let mut exported = Vec::new();
+        self.in_anon_scope(self.names.current_scope, false, |ctx| {
+            ctx.exec_stmts(body);
+            let local = ctx.names.current_scope;
+            for name in names {
+                let outer = std::mem::take(&mut ctx.pass.forward);
+                if let Some(value) = ctx.scope_member(local, name) {
+                    value.lock_graph(ctx.strict_kickass);
+                    exported.push((name, value, ctx.pass.forward));
+                } else {
+                    ctx.error_code(
+                        DiagnosticCode::UnknownSymbol,
+                        format!("Define directive doesn't define '{name}'"),
+                        span,
+                    );
+                }
+                ctx.pass.forward |= outer;
+            }
+        });
+        for (name, value, forward) in exported {
+            self.define_symbol((name, false), value, SymbolKind::Constant, forward, span);
+        }
+    }
+
+    #[inline(never)]
+    fn exec_encoding(&mut self, name: &Expr, span: &SourceSpan) {
+        let v = self.eval_expr(name);
+        if v.is_unresolved() {
+            self.pass.convergence.unresolved += 1;
+            return;
+        }
+        let Some(s) = self.checked_text(&v, &name.span) else {
+            return;
+        };
+        if let Some(enc) = TextEncoding::from_name(&s)
+            .filter(|_| !self.strict_kickass || s == s.to_ascii_lowercase())
+        {
+            self.memory.encoding = enc;
+        } else {
+            self.error_code(
+                DiagnosticCode::UnknownEncoding,
+                format!("Unknown encoding '{s}'"),
+                span,
+            );
+        }
+    }
+
+    #[inline(never)]
+    fn exec_segment(
+        &mut self,
+        name: &str,
+        params: Option<&[(String, Expr)]>,
+        block_name: Option<&Expr>,
+        span: &SourceSpan,
+    ) {
+        if let Some(params) = params {
+            let params = self.eval_segment_params(params, ParameterContext::Segment);
+            self.define_segment(name, params, span);
+        }
+        self.switch_segment(name, span);
+        if let Some(expr) = block_name {
+            let title = self.eval_text(expr);
+            let is_virtual = self.memory.segments.get(name).is_some_and(|s| s.is_virtual);
+            self.start_block(self.memory.output.pc, title, is_virtual);
+        }
+    }
+
+    #[inline(never)]
+    fn exec_segment_def(&mut self, name: &str, params: &[(String, Expr)], span: &SourceSpan) {
+        let params = self.eval_segment_params(params, ParameterContext::Segment);
+        self.define_segment(name, params, span);
+    }
+
+    #[inline(never)]
+    fn exec_segment_out(&mut self, params: &[(String, Expr)], span: &SourceSpan) {
+        let spec = self.eval_segment_params(params, ParameterContext::File);
+        if spec.name.is_some() || spec.format.is_some() {
+            self.error_code(DiagnosticCode::UnknownParameter, "Unknown parameter", span);
+            return;
+        }
+        let index = self.pass.embedded.len();
+        self.charge(std::mem::size_of::<(String, SegmentParams, SourceSpan)>());
+        self.pass
+            .embedded
+            .push((self.memory.current_segment.clone(), spec, span.clone()));
+        if let Some(data) = self.previous.embedded.get(index).cloned() {
+            self.emit_bytes(&data);
+        }
+    }
+
+    #[inline(never)]
+    fn exec_file_out(&mut self, params: &[(String, Expr)], span: &SourceSpan) {
+        let p = self.eval_segment_params(params, ParameterContext::File);
+        let Some(name) = p.name else {
+            self.error_code(
+                DiagnosticCode::MissingParameter,
+                ".file directive requires a 'name' parameter",
+                span,
+            );
+            return;
+        };
+        let format = p.format.unwrap_or_else(|| {
+            if name.to_ascii_lowercase().ends_with(".bin") {
+                OutputFormat::Bin
+            } else {
+                OutputFormat::Prg
+            }
+        });
+        self.memory.file_outputs.push(FileOutSpec {
+            imports: p.imports,
+            name,
+            segments: p.segments,
+            format,
+            rules: p.rules,
+            span: span.clone(),
+        });
+    }
+
+    #[inline(never)]
+    fn exec_cpu(&mut self, selection: &Expr, span: &SourceSpan) {
+        let ExprKind::Ident { name, root: false } = &selection.kind else {
+            self.error_code(DiagnosticCode::Syntax, "CPU must be an identifier", span);
+            return;
+        };
+        if let Some(cpu) = Cpu::named(name).filter(|cpu| !self.strict_kickass || *cpu != Cpu::Mega)
+        {
+            self.pass.cpu = cpu;
+        } else {
+            self.error_code(
+                DiagnosticCode::Syntax,
+                format!("Invalid CPU name '{name}'"),
+                span,
+            );
         }
     }
 

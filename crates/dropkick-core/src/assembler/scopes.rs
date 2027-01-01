@@ -12,6 +12,9 @@ pub(super) fn symbol_bytes(name: &str) -> usize {
     name.len() + std::mem::size_of::<Symbol>()
 }
 
+/// Tables with room for more variables are not kept.
+const MAX_SPARE_VARS: usize = 7;
+
 /// Only the scope allocator can change the set of valid indices.
 pub(super) struct Scopes {
     entries: Vec<Scope>,
@@ -60,6 +63,13 @@ impl<'a> ExecCtx<'a> {
         self.names.push(parent, self.pass.number)
     }
 
+    /// A scope whose variables are gone when it ends, so its table can be used again.
+    fn push_short_scope(&mut self, parent: ScopeId) -> ScopeId {
+        let id = self.push_scope(parent);
+        self.names.scopes[id].vars = std::mem::take(&mut self.names.spare_vars);
+        id
+    }
+
     /// Get or create the scope `owner.name`, resolving outer names through `parent`.
     pub(super) fn named_scope(&mut self, owner: ScopeId, name: &Name, parent: ScopeId) -> ScopeId {
         self.pass.note_path(Some(name), &self.lines.stmt_span);
@@ -77,6 +87,7 @@ impl<'a> ExecCtx<'a> {
         let id = self.push_scope(parent);
         self.names.scopes[id].named_depth = depth;
         self.names.scopes[owner].children.insert(name.clone(), id);
+        self.names.uses_mut(name).scope = true;
         if self.names.transient_base.is_some_and(|base| owner.0 < base) {
             self.names.transient_links.push((owner, name.clone()));
         }
@@ -109,7 +120,7 @@ impl<'a> ExecCtx<'a> {
                 .get(&(parent, self.pass.anon_scope_seq))
                 .copied();
         }
-        let id = existing.unwrap_or_else(|| self.push_scope(parent));
+        let id = existing.unwrap_or_else(|| self.push_short_scope(parent));
         self.names.scopes[id].last_pass = self.pass.number;
         self.names.scopes[id].is_transparent = transparent;
         self.names.scopes[id].local_constants = existing.is_none() && key.is_some();
@@ -119,7 +130,8 @@ impl<'a> ExecCtx<'a> {
         self.in_scope(id, run);
 
         let scope = &self.names.scopes[id];
-        let in_use = scope.is_pinned
+        let scope_is_pinned = scope.is_pinned;
+        let in_use = scope_is_pinned
             || (!scope.is_transient
                 && ((!scope.symbols.is_empty() && !scope.local_constants)
                     || !scope.children.is_empty()
@@ -134,11 +146,17 @@ impl<'a> ExecCtx<'a> {
                 let bytes = scope.symbols.keys().map(|name| symbol_bytes(name)).sum();
                 self.budget.release_pass(bytes);
             }
-            self.names.scopes.entries.pop();
+            if let Some(scope) = self.names.scopes.entries.pop() {
+                self.names.keep_vars(scope.vars);
+            }
             return;
         }
-        if !self.names.scopes[id].is_pinned {
-            self.names.scopes[id].vars = NameMap::default();
+        let vars = &mut self.names.scopes[id].vars;
+        if scope_is_pinned {
+            vars.shrink_to_fit();
+        } else {
+            let vars = std::mem::take(vars);
+            self.names.keep_vars(vars);
         }
         if let (Some(key), None) = (key, existing) {
             self.names.anon_scopes.insert(key, id);
@@ -156,7 +174,7 @@ impl<'a> ExecCtx<'a> {
         let saved_links = self.names.transient_links.len();
         let saved_labels = self.pass.multilabels.len();
         let saved_scope = self.names.current_scope;
-        let frame = self.push_scope(parent);
+        let frame = self.push_short_scope(parent);
         self.names.current_scope = frame;
         let result = run(self, frame);
         self.names.current_scope = saved_scope;
@@ -164,6 +182,8 @@ impl<'a> ExecCtx<'a> {
             self.names.scopes[owner].children.remove(&name);
         }
         self.pass.multilabels.truncate(saved_labels);
+        let vars = std::mem::take(&mut self.names.scopes[frame].vars);
+        self.names.keep_vars(vars);
         self.names.scopes.entries.truncate(base);
         self.names.transient_base = saved_base;
         result
@@ -388,6 +408,9 @@ impl<'a> ExecCtx<'a> {
                 around = self.names.scopes[id].parent;
             }
         }
+        if kind == RoutineKind::Function {
+            self.names.uses_mut(name).function = true;
+        }
         let pass = self.pass.number;
         let table = self.names.scopes[target]
             .defs
@@ -442,6 +465,7 @@ impl<'a> ExecCtx<'a> {
         layout: &Rc<StructLayout>,
         span: &SourceSpan,
     ) {
+        self.names.uses_mut(name).structure = true;
         let pass = self.pass.number;
         let scope = &mut self.names.scopes[self.names.current_scope];
         let is_transient = scope.is_transient;
@@ -552,6 +576,9 @@ impl<'a> ExecCtx<'a> {
     }
 
     pub(super) fn live_child(&self, scope_id: ScopeId, name: &Name) -> Option<ScopeId> {
+        if !self.names.uses(name).scope {
+            return None;
+        }
         let id = *self.names.scopes.get(scope_id)?.children.get(name)?;
         self.is_live(self.names.scopes.get(id)?.last_pass)
             .then_some(id)
@@ -571,25 +598,53 @@ impl<'a> ExecCtx<'a> {
 
     pub(super) fn lookup_value(&mut self, name: &Name, root_only: bool) -> Option<Value> {
         self.note_lookup(name, root_only);
+        let may_be_scope = self.names.uses(name).scope;
         let mut next = Some(self.lookup_start(root_only));
         while let Some(id) = next {
+            let scope = &self.names.scopes[id];
+            next = scope.parent;
+            // Most scopes on the way have a few variables and nothing else
+            if scope.symbols.is_empty() && !may_be_scope && !scope.vars.contains_key(name) {
+                continue;
+            }
             if let Some(found) = self.find_member(id, name) {
                 return found;
             }
-            next = self.names.scopes[id].parent;
         }
         None
     }
 
-    /// The nearest scope with a variable, constant or label `name`.
-    fn assignment_owner(&self, name: &Name, root: bool) -> Option<ScopeId> {
-        self.scope_chain(root).find(|&id| {
+    /// What `name` gives if it is plainly a variable that does not depend on a forward reference.
+    /// Anything else is for `lookup_value`. Call `note_lookup` if the value is used.
+    pub(super) fn plain_variable(&self, name: &Name, root_only: bool) -> Option<&Value> {
+        if self.strict_kickass || self.names.uses(name).scope {
+            return None;
+        }
+        let mut id = self.lookup_start(root_only);
+        loop {
             let scope = &self.names.scopes[id];
-            scope.vars.contains_key(name)
-                || scope
-                    .symbols
-                    .get(name)
-                    .is_some_and(|s| self.is_live(s.defined_pass))
+            if let Some(var) = scope.vars.get(name) {
+                return (!var.forward).then_some(&var.value);
+            }
+            if !scope.symbols.is_empty() {
+                return None;
+            }
+            id = scope.parent?;
+        }
+    }
+
+    /// The nearest scope with a variable, constant or label `name`, and whether it is a variable.
+    fn assignment_owner(&self, name: &Name, root: bool) -> Option<(ScopeId, bool)> {
+        self.scope_chain(root).find_map(|id| {
+            let scope = &self.names.scopes[id];
+            if scope.vars.contains_key(name) {
+                return Some((id, true));
+            }
+            scope
+                .symbols
+                .get(name)
+                .filter(|s| self.is_live(s.defined_pass))
+                .map(|_| (id, false))
         })
     }
 
@@ -600,7 +655,7 @@ impl<'a> ExecCtx<'a> {
         let Value::String(text) = text else {
             return None;
         };
-        let owner = self.assignment_owner(name, root)?;
+        let (owner, _) = self.assignment_owner(name, root)?;
         let var = self.names.scopes[owner].vars.get_mut(name)?;
         if !matches!(&var.value, Value::String(own) if own.is_only_shared_with(text)) {
             return None;
@@ -618,8 +673,8 @@ impl<'a> ExecCtx<'a> {
     ) -> Option<ScopeId> {
         self.note_lookup(name, root);
         match self.assignment_owner(name, root) {
-            Some(id) if self.names.scopes[id].vars.contains_key(name) => Some(id),
-            Some(_) => {
+            Some((id, true)) => Some(id),
+            Some((_, false)) => {
                 self.error_code(
                     DiagnosticCode::InvalidAssignment,
                     format!("Cannot assign to constant or label '{name}'"),
@@ -748,6 +803,25 @@ impl context::ScopeState {
             }
             replaced
         });
+    }
+
+    pub(super) fn uses(&self, name: &Name) -> NameUses {
+        self.uses.get(name.index()).copied().unwrap_or_default()
+    }
+
+    pub(super) fn uses_mut(&mut self, name: &Name) -> &mut NameUses {
+        let index = name.index();
+        if index >= self.uses.len() {
+            self.uses.resize(index + 64, NameUses::default());
+        }
+        &mut self.uses[index]
+    }
+
+    fn keep_vars(&mut self, mut vars: NameMap<Variable>) {
+        vars.drain().for_each(|(_, var)| var.value.recycle());
+        if vars.capacity() <= MAX_SPARE_VARS {
+            self.spare_vars = vars;
+        }
     }
 
     fn push(&mut self, parent: ScopeId, pass: usize) -> ScopeId {

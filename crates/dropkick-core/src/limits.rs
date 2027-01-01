@@ -60,3 +60,15 @@ pub fn with_stack<R>(f: impl FnOnce() -> R) -> R {
         f()
     }
 }
+
+/// Like `with_stack`, for code that calls itself with a `depth` one higher each time. The space
+/// that is kept free is enough for several levels, so most of them can do without the check.
+/// Debug builds use far more stack for a level.
+#[inline]
+pub fn with_stack_at<R>(depth: usize, f: impl FnOnce() -> R) -> R {
+    if cfg!(debug_assertions) || depth & 7 == 0 {
+        with_stack(f)
+    } else {
+        f()
+    }
+}

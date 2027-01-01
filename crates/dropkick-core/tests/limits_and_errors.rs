@@ -136,6 +136,26 @@ fn containers_may_contain_themselves() {
     assert_eq!(dropkick_core::value::live_value_bytes(), before);
 }
 
+/// A struct is only watched for cycles once one of its fields holds another container.
+#[test]
+fn structs_may_contain_themselves() {
+    let before = dropkick_core::value::live_value_bytes();
+    let source = "
+        .struct P {a,b}
+        .var p = P(1,2)
+        .eval p.a = p
+        .var q = P()
+        .eval q.set(\"b\", List().add(q, later))
+        .var r = P(List(), 3)
+        .eval r.a.add(r)
+        .var n = P(4, P(5,6))
+        .eval n.b.a = CmdArgument(1, n)
+        .byte p.a.a.b, q.b.size(), r.a.size(), n.a
+        later: nop";
+    assert_eq!(code(source), [2, 2, 1, 4, 0xea]);
+    assert_eq!(dropkick_core::value::live_value_bytes(), before);
+}
+
 #[test]
 fn sorting_accepts_any_mix_of_values() {
     let source = "
@@ -239,6 +259,21 @@ fn strings_count_towards_the_memory_limit() {
         )),
         [1]
     );
+}
+
+/// The map has a copy of a key. The one it was called with is not needed any more.
+#[test]
+fn a_temporary_hashtable_key_counts_only_once() {
+    // 62 texts of 8 MiB are in use, and there is room for one more
+    let source = "
+        .var s=\"xxxxxxxxxxxxxxxx\"
+        .for (var i=0; i<19; i++) .eval s=s+s
+        .var l=List()
+        .for (var i=0; i<61; i++) .eval l.add(s+i)
+        .var h=Hashtable()
+        .eval h.put(s+1, 7)
+        .byte h.size()";
+    assert_eq!(code(source), [1]);
 }
 
 #[test]

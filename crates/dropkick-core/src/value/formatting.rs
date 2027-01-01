@@ -1,6 +1,5 @@
 //! Bounded script formatting, including cyclic lists.
 use super::{Value, MAX_WALK_DEPTH};
-use std::fmt::Write;
 
 const MAX_PRINT_BYTES: usize = 1024 * 1024;
 
@@ -31,11 +30,32 @@ fn double(n: f64) -> String {
     format!("{n:?}")
 }
 
+/// The digits of a whole number, without its sign, and where they start.
+pub(super) fn digits(n: i32) -> ([u8; 10], usize) {
+    let mut digits = [0; 10];
+    let mut first = digits.len();
+    let mut rest = n.unsigned_abs();
+    while rest > 0 || first == digits.len() {
+        first -= 1;
+        digits[first] = b'0' + (rest % 10) as u8;
+        rest /= 10;
+    }
+    (digits, first)
+}
+
+/// Like `write!`, but several times as fast.
+pub(super) fn write_integer(out: &mut String, n: i32) {
+    if n < 0 {
+        out.push('-');
+    }
+    let (digits, first) = digits(n);
+    out.extend(digits[first..].iter().map(|&digit| char::from(digit)));
+}
+
 pub(super) fn write_number(out: &mut String, n: f64) {
     let int = n as i32;
     if f64::from(int) == n {
-        // Writing to a string cannot fail
-        let _ = write!(out, "{int}");
+        write_integer(out, int);
     } else {
         out.push_str(&double(n));
     }
@@ -133,4 +153,17 @@ impl Value {
         }
         Ok(())
     }
+}
+
+#[test]
+fn whole_numbers_are_written_like_rust_does() {
+    let powers = (0..10).map(|n| 10i32.pow(n));
+    powers
+        .flat_map(|n| [n - 1, n, n + 1, -n])
+        .chain([0, i32::MIN, i32::MAX])
+        .for_each(|n| {
+            let mut out = String::from("x");
+            write_integer(&mut out, n);
+            assert_eq!(out, format!("x{n}"));
+        });
 }
