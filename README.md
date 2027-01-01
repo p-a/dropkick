@@ -2,7 +2,7 @@
 
 Dropkick is a Commodore 64 cross-assembler for 6502 and 6510 programs. It understands KickAssembler syntax and builds PRGs and disk images without Java. The command-line tools, VS Code extension and WebAssembly module share the same assembler written in Rust.
 
-**[Install the VS Code extension](https://github.com/p-a/dropkick-vscode#install-in-vs-code)** · **[Install the command-line tools](#install-the-command-line-tools)** · [![Release v0.1.1](https://img.shields.io/badge/release-v0.1.1-16734b)](https://github.com/p-a/dropkick/releases/tag/v0.1.1)
+**[Install the VS Code extension](https://github.com/p-a/dropkick-vscode#install-in-vs-code)** · **[Install the command-line tools](#install-the-command-line-tools)** · [![Release v0.1.2](https://img.shields.io/badge/release-v0.1.2-16734b)](https://github.com/p-a/dropkick/releases/tag/v0.1.2)
 
 ## Contents
 
@@ -20,9 +20,9 @@ If you use VS Code, [install the extension](https://github.com/p-a/dropkick-vsco
 
 ### Install the command-line tools
 
-1. Download the v0.1.1 ZIP for [macOS on Apple silicon](https://github.com/p-a/dropkick/releases/download/v0.1.1/dropkick-darwin-arm64.zip), [macOS on Intel](https://github.com/p-a/dropkick/releases/download/v0.1.1/dropkick-darwin-x64.zip), [Windows x64](https://github.com/p-a/dropkick/releases/download/v0.1.1/dropkick-win32-x64.zip) or [Linux x64](https://github.com/p-a/dropkick/releases/download/v0.1.1/dropkick-linux-x64.zip).
-2. Verify the archive against [SHA256SUMS](https://github.com/p-a/dropkick/releases/download/v0.1.1/SHA256SUMS). Extract both `dropkick` and `dropkick-lsp` into a directory on your `PATH`.
-3. Open a new terminal and run `dropkick --version`. It should report version `0.1.1`.
+1. Download the v0.1.2 ZIP for [macOS on Apple silicon](https://github.com/p-a/dropkick/releases/download/v0.1.2/dropkick-darwin-arm64.zip), [macOS on Intel](https://github.com/p-a/dropkick/releases/download/v0.1.2/dropkick-darwin-x64.zip), [Windows x64](https://github.com/p-a/dropkick/releases/download/v0.1.2/dropkick-win32-x64.zip) or [Linux x64](https://github.com/p-a/dropkick/releases/download/v0.1.2/dropkick-linux-x64.zip).
+2. Verify the archive against [SHA256SUMS](https://github.com/p-a/dropkick/releases/download/v0.1.2/SHA256SUMS). Extract both `dropkick` and `dropkick-lsp` into a directory on your `PATH`.
+3. Open a new terminal and run `dropkick --version`. It should report version `0.1.2`.
 
 ### Assemble your first program
 
