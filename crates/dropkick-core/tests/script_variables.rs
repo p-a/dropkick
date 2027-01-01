@@ -344,3 +344,123 @@ fn number_loops_stop_at_the_scope_limit() {
     let found = errors(&source(249_997));
     assert!(found[0].contains("label scopes"), "{found:?}");
 }
+
+/// A function can look up a name for the first time after the loop has got a plan. A constant of
+/// that name must be kept all the same.
+#[test]
+fn function_loops_keep_the_same_scopes() {
+    let source = r#"
+        .encoding "ascii"
+        .var s=0
+        .function f(i) {
+            .if (i!=6) .return 0
+            .var x=i
+            .return x+1
+        }
+        {
+            .for (var i=0;i<8;i++) .eval s=s+f(i)
+            .const x=42
+        }
+        .namespace after {}
+        .text ""+after+s"#;
+    assert_eq!(code(source), b"<scope:2>7");
+    // The function has read the outer `x` already when the branch looks it up
+    let source = r#"
+        .encoding "ascii"
+        .var x=4
+        .function f() { .return x }
+        .var s=0
+        .for (var i=0;i<8;i++) {
+            .var k=f()
+            .if (i>=5) {
+                .eval s=x
+                .const x=42
+            }
+        }
+        .namespace after {}
+        .text ""+after+" "+s"#;
+    assert_eq!(code(source), b"<scope:8> 42");
+    assert_eq!(code(&source.replace("s=x", "s=f()")), b"<scope:8> 4");
+    // Nothing after the first `.return` runs
+    let source = "
+        .var x=4
+        .function f() {
+            .return 1
+            .return x
+        }
+        .var s=0
+        {
+            .for (var i=0;i<8;i++) {
+                .var k=f()
+                .if (i==6) .eval s=x
+            }
+            .const x=42
+        }
+        .byte s";
+    assert_eq!(code(source), [42]);
+    // The first calls end with an error
+    let source = r#"
+        .encoding "ascii"
+        .var x=4
+        .function f(i) {
+            .if (mod(1, i<4 ? 0 : 1)==0) {}
+            .return x
+        }
+        {
+            .asserterror "zero", {
+                .for (var i=0;i<8;i++) .var k=f(i)
+            }
+            .const x=42
+        }
+        .namespace after {}
+        .text ""+after"#;
+    assert_eq!(code(source), b"<scope:2>");
+}
+
+/// Calls count as iterations of the pass, also those in a plan.
+/// Lists need no register of their own, so a function can have any number of them.
+#[test]
+fn function_loops_with_very_many_parameters() {
+    let source = |count: usize| {
+        let parameters: Vec<_> = (0..count).map(|i| format!("p{i}")).collect();
+        format!(
+            ".function f({}) {{ .return x }}
+            .var l=List()
+            .var x=4
+            .var s=0
+            .for (var i=0;i<8;i++) {{
+                .var k=f({})
+                .if (i==6) {{
+                    .eval s=x
+                    .const x=42
+                }}
+            }}
+            .byte s",
+            parameters.join(","),
+            vec!["l"; count].join(","),
+        )
+    };
+    for count in [1, 250, 260, 65_536] {
+        assert_eq!(code(&source(count)), [42], "{count} parameters");
+    }
+}
+
+#[test]
+fn function_loops_stop_at_the_iteration_limit() {
+    let source = |last: usize| {
+        format!(
+            ".function f(x) {{ .return x }}
+            .function g(x) {{ .return f(x)+f(x) }}
+            .var s=0
+            .for (var k=0;k<12;k++) {{
+                .for (var i=0;i<1000000;i++) .eval s=g(i)
+            }}
+            .for (var i=0;i<{last};i++) .eval s=g(i)
+            .byte s/10000"
+        )
+    };
+    // 12, and 4 for every iteration with its three calls
+    assert_eq!(code(&source(499_997)), [99]);
+    let found = errors(&source(499_998));
+    assert!(found[0].contains("loop iterations and calls"), "{found:?}");
+}
