@@ -8,7 +8,7 @@ pub(super) enum SymbolKind {
     Assigned,
 }
 
-fn symbol_bytes(name: &str) -> usize {
+pub(super) fn symbol_bytes(name: &str) -> usize {
     name.len() + std::mem::size_of::<Symbol>()
 }
 
@@ -557,7 +557,7 @@ impl<'a> ExecCtx<'a> {
             .then_some(id)
     }
 
-    fn note_lookup(&mut self, name: &Name, root_only: bool) {
+    pub(super) fn note_lookup(&mut self, name: &Name, root_only: bool) {
         if root_only || self.pass.anon_scope_seq == 0 {
             return;
         }

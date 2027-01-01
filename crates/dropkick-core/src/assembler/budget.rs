@@ -34,6 +34,15 @@ impl ResourceBudget {
         self.iterations <= MAX_PASS_ITERATIONS
     }
 
+    /// How many times `tick` will still succeed.
+    pub(super) fn iterations_left(&self) -> usize {
+        MAX_PASS_ITERATIONS.saturating_sub(self.iterations)
+    }
+
+    pub(super) fn add_iterations(&mut self, count: usize) {
+        self.iterations += count;
+    }
+
     pub(super) fn reserve_output(&mut self, bytes: usize) -> bool {
         self.emitted = self.emitted.saturating_add(bytes);
         self.emitted <= MAX_PASS_BYTES
@@ -69,11 +78,16 @@ impl ResourceBudget {
     }
 
     pub(super) fn exceeds_memory_limit(&self) -> bool {
+        !self.has_memory_for(0)
+    }
+
+    pub(super) fn has_memory_for(&self, bytes: usize) -> bool {
         let values = live_value_bytes().saturating_sub(self.value_bytes_at_start);
         self.allocated
             .saturating_add(values)
             .saturating_add(self.cached_bytes)
             .saturating_add(self.trial_bytes)
-            > MAX_MEMORY
+            .saturating_add(bytes)
+            <= MAX_MEMORY
     }
 }

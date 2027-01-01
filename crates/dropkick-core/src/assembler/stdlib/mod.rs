@@ -9,6 +9,8 @@ mod pictures;
 mod sid;
 mod signatures;
 mod strings;
+pub(super) use math::pure_math;
+pub(super) use signatures::MathFunction;
 use signatures::*;
 
 use super::*;
@@ -272,6 +274,16 @@ impl<'a> ExecCtx<'a> {
 
 pub(super) fn builtin_arity(name: &str, count: usize) -> Option<bool> {
     builtin(name).map(|(_, spec)| spec.check_count(format_args!("{name}"), count).is_ok())
+}
+
+/// The function `name` of the math library that depends on its arguments only.
+pub(super) fn math_function(name: &str, args: usize) -> Option<MathFunction> {
+    builtin(name).and_then(|(builtin, spec)| match builtin {
+        Builtin::Math(function) if spec.check_count(format_args!("{name}"), args).is_ok() => {
+            Some(function)
+        }
+        _ => None,
+    })
 }
 
 pub(super) fn is_builtin(name: &str) -> bool {

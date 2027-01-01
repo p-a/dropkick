@@ -4324,3 +4324,111 @@ lda z
 }
 .text f(3)+h.get("x")+h.get("x1").get(1)+h.keys().size()
 --> prg: 00106b322e356b322e35206b31206b20333231323233336b313233
+
+=== number_loop_while_return
+*=$1000
+.function steps(n) {
+ .var count=0
+ .while (n!=1) {
+  .if (mod(n,2)==0) {
+   .eval n=n/2
+  } else .eval n=3*n+1
+  .eval count++
+ }
+ .return count
+}
+.byte steps(27), steps(1), steps(97)
+--> prg: 00106f0076
+
+=== number_loop_scopes
+*=$1000
+.var a=1
+.var b=0
+.for (var i=0;i<12;i++) {
+ .eval a++
+ .const old=a
+ .var bits=(i<<3)|(a&7)
+ .eval a=old+1
+ .if (i>6 && !(bits==0)) .eval b=b+(bits>>1)
+}
+.byte a, b, >b, -b, b^$ff
+--> prg: 001019ba004645
+
+=== number_loop_labels
+*=$1000
+.for (var i=0;i<6;i++) {
+ .var x=i*2
+ .if (x>4) {
+  .eval x=x+1
+ }
+}
+a: jmp a
+.for (var i=0;i<6;i++) {
+b: jmp b
+ .byte i
+}
+--> prg: 00104c00104c0310004c0710014c0b10024c0f10034c1310044c171005
+
+=== number_loop_math
+*=$1000
+.const N=8
+.var x=0
+.var y=-0.0
+.for (var i=0;i<N;i++) {
+ .eval x=x+min(i,3)*round(2.5)+floor(-1.5)+abs(-i)
+ .eval y=-y
+}
+.byte x, y==0 ? 1 : 2, atan2(y,-1)<0 ? 1 : 2
+--> prg: 0010420101
+
+=== number_loop_modulo_zero
+*=$1000
+.var s=0
+.for (var i=6;i>=0;i--) {
+ .eval s=s+mod(100,i)
+}
+.byte s
+--> error Arithmetic | The second argument of the mod function can't be zero
+
+=== number_loop_types
+*=$1000
+.var n=0
+.for (var i=0;i<8;i++) {
+ .var odd=mod(i,2)==1
+ .eval n=n+(odd ? 10 : 1)
+ .if (odd) { .eval n=n-i } else { .var k=i*i
+  .eval n=n+k }
+}
+.byte n
+--> prg: 001054
+
+=== number_loop_hidden_variable
+*=$1000
+.var x=1
+.var n=0
+{
+ .var x="ab"
+ .for (var i=0;i<8;i++) .eval n=n+(x==1 ? 1 : 0)
+}
+.byte n
+--> prg: 001000
+
+=== number_loop_high_byte
+*=$1000
+.var s=0
+.for(var i=0;i<8;i++) .eval s = >(pow(2,63))
+.byte s
+.for(var i=0;i<8;i++) .eval s = >(pow(2,40)+$1234+i)
+.byte s
+--> prg: 0010ff12
+
+=== number_loop_step_hides_a_built_in
+*=$1000
+.function step(i) {
+  .if (i==5) { .var @RED=9 }
+  .return i+1
+}
+.var s=0
+.for (var i=0;i<8;i=step(i)) .eval s=RED
+.byte s
+--> prg: 001009
