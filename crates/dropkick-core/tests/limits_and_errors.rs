@@ -479,3 +479,15 @@ fn kick525_hashtable_collision_order_survives_replacement_removal_and_growth() {
         ]
     );
 }
+
+#[test]
+fn hosts_can_build_texts_and_hashtables() {
+    use dropkick_core::value::{HashData, Text, Value};
+    let text = Text::from(String::from("a"));
+    let shared = text.clone();
+    assert_eq!(text.into_string(), "a");
+    let map = HashData::new();
+    map.put(shared.into_string(), Value::Null);
+    map.put("b".into(), Value::Null);
+    assert_eq!(map.borrow().len(), 2);
+}

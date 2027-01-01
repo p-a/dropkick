@@ -4303,3 +4303,24 @@ lda z
 .eval m.set(0,0,9)
 .byte n
 --> prg: 001009 | rejected: Invalid directive
+
+=== text_joined_in_place_keeps_copies
+*=$1000
+.encoding "ascii"
+.var a="k"
+.var b=a
+.eval b=b+1
+.var l=List().add(a)
+.eval a=a+2.5
+.eval a=a+a
+.text a+" "+b+" "+l.get(0)+" "
+.var h=Hashtable().put("x",1,"y",2)
+.eval h.put("x",3)
+.eval h.put("x"+1,l)
+.eval l.add(b+h.get("y"))
+.function f(n) {
+  .if (n==0) .return ""
+  .return ""+n+f(n-1)+max(n,min(n+1,2))
+}
+.text f(3)+h.get("x")+h.get("x1").get(1)+h.keys().size()
+--> prg: 00106b322e356b322e35206b31206b20333231323233336b313233

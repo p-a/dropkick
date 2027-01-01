@@ -5,7 +5,7 @@ impl ExecCtx<'_> {
         &mut self,
         fields: Rc<StructData>,
         op: StructMethod,
-        args: Vec<Value>,
+        args: &[Value],
         span: &SourceSpan,
     ) -> Value {
         match op {
@@ -54,7 +54,7 @@ impl ExecCtx<'_> {
         &mut self,
         list: Rc<ListData>,
         method: ListMethod,
-        args: Vec<Value>,
+        args: &mut Vec<Value>,
         span: &SourceSpan,
     ) -> Value {
         // A forward-dependent index can shift every following element.
@@ -67,15 +67,16 @@ impl ExecCtx<'_> {
         let len = list.borrow().len();
         match method {
             ListMethod::Add | ListMethod::AddAll => {
-                let items = match args.first() {
+                let mut others = match args.first() {
                     Some(Value::List(other)) if method == ListMethod::AddAll => {
                         if other.depends_on_later() {
                             list.set_depends_on_later();
                         }
-                        other.borrow().clone()
+                        Some(other.borrow().clone())
                     }
-                    _ => args,
+                    _ => None,
                 };
+                let items = others.as_mut().unwrap_or(args);
                 if len.saturating_add(items.len()) > MAX_LIST_SIZE {
                     return self.fail_code(
                         DiagnosticCode::ResourceLimit,
@@ -85,7 +86,7 @@ impl ExecCtx<'_> {
                 }
                 list.grow(items.len());
                 self.check_memory();
-                list.borrow_mut().extend(items);
+                list.borrow_mut().append(items);
             }
             ListMethod::Get => {
                 let Some(i) = self.index_arg(&args[0], len, span) else {
@@ -146,7 +147,7 @@ impl ExecCtx<'_> {
         &mut self,
         map: Rc<HashData>,
         method: MapMethod,
-        args: Vec<Value>,
+        args: &mut Vec<Value>,
         span: &SourceSpan,
     ) -> Value {
         if matches!(method, MapMethod::Put | MapMethod::Remove)
@@ -158,30 +159,32 @@ impl ExecCtx<'_> {
             map.set_depends_on_later();
         }
         self.pass.forward |= map.depends_on_later();
-        let mut keys = args
-            .iter()
-            .step_by(2)
-            .map(|key| self.checked_text(key, span));
         match method {
             MapMethod::Put if args.len() == 2 => {
-                let Some(Some(key)) = keys.next() else {
+                let value = args.pop().unwrap_or(Value::Null);
+                let Some(key) = self.key_text(&args[0], span) else {
                     return Value::Unresolved;
                 };
-                map.put(key, args.into_iter().last().unwrap());
+                map.put_cow(key, value);
+                args.clear();
                 self.check_memory();
             }
             MapMethod::Put => {
                 // Validate all keys before modifying the map, including in .asserterror.
+                let keys = args
+                    .iter()
+                    .step_by(2)
+                    .map(|key| self.checked_text(key, span));
                 let Some(keys) = keys.collect::<Option<Vec<_>>>() else {
                     return Value::Unresolved;
                 };
-                for (key, value) in keys.into_iter().zip(args.into_iter().skip(1).step_by(2)) {
+                for (key, value) in keys.into_iter().zip(args.drain(..).skip(1).step_by(2)) {
                     map.put(key, value);
                 }
                 self.check_memory();
             }
             MapMethod::Get | MapMethod::Remove | MapMethod::ContainsKey => {
-                let Some(Some(key)) = keys.next() else {
+                let Some(key) = self.key_text(&args[0], span) else {
                     return Value::Unresolved;
                 };
                 if matches!(method, MapMethod::ContainsKey) {

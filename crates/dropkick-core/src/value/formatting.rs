@@ -1,5 +1,6 @@
 //! Bounded script formatting, including cyclic lists.
 use super::{Value, MAX_WALK_DEPTH};
+use std::fmt::Write;
 
 const MAX_PRINT_BYTES: usize = 1024 * 1024;
 
@@ -28,6 +29,16 @@ fn double(n: f64) -> String {
         };
     }
     format!("{n:?}")
+}
+
+pub(super) fn write_number(out: &mut String, n: f64) {
+    let int = n as i32;
+    if f64::from(int) == n {
+        // Writing to a string cannot fail
+        let _ = write!(out, "{int}");
+    } else {
+        out.push_str(&double(n));
+    }
 }
 
 impl Value {
@@ -80,8 +91,7 @@ impl Value {
             Self::Character { unit, .. } => {
                 out.push(char::from_u32(u32::from(*unit)).unwrap_or(char::REPLACEMENT_CHARACTER))
             }
-            Self::Number(n) if f64::from(*n as i32) == *n => out.push_str(&(*n as i32).to_string()),
-            Self::Number(n) => out.push_str(&double(*n)),
+            Self::Number(n) => write_number(out, *n),
             Self::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
             Self::OutputFile(_) if checked => {
                 return Err("Cannot convert an output file to text".into())

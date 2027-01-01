@@ -50,12 +50,31 @@ struct TextData {
     // Java substring can split a surrogate pair. Keep the exact units only
     // when the slice cannot be represented by a Rust string.
     raw: Option<Vec<u16>>,
-    _footprint: Footprint,
+    footprint: Footprint,
 }
 
 impl Text {
     pub fn into_string(self) -> String {
         Rc::try_unwrap(self.0).map_or_else(|shared| shared.text.clone(), |data| data.text)
+    }
+    /// Add to the end, in place if nothing else holds this text. Neither may have raw units.
+    pub(crate) fn append(self, more: &str) -> Self {
+        self.edit(more.len(), |text| text.push_str(more))
+    }
+    pub(crate) fn append_number(self, n: f64) -> Self {
+        self.edit(24, |text| super::formatting::write_number(text, n))
+    }
+    fn edit(mut self, room: usize, add: impl FnOnce(&mut String)) -> Self {
+        let Some(data) = Rc::get_mut(&mut self.0) else {
+            let mut text = String::with_capacity(self.len() + room);
+            text.push_str(&self);
+            add(&mut text);
+            return text.into();
+        };
+        let old_len = data.text.len();
+        add(&mut data.text);
+        data.footprint.grow(data.text.len() - old_len);
+        self
     }
     pub(crate) fn from_units(units: Vec<u16>) -> Self {
         match String::from_utf16(&units) {
@@ -66,7 +85,7 @@ impl Text {
                 Self(Rc::new(TextData {
                     text,
                     raw: Some(units),
-                    _footprint: footprint,
+                    footprint,
                 }))
             }
         }
@@ -96,7 +115,7 @@ impl From<String> for Text {
         Self(Rc::new(TextData {
             text,
             raw: None,
-            _footprint: footprint,
+            footprint,
         }))
     }
 }

@@ -61,7 +61,7 @@ impl<'a> ExecCtx<'a> {
         &mut self,
         obj: Value,
         method: &str,
-        mut args: Vec<Value>,
+        args: &mut Vec<Value>,
         span: &SourceSpan,
     ) -> Value {
         if obj.is_unresolved() || args.iter().any(|a| a.is_unresolved()) {
@@ -106,19 +106,19 @@ impl<'a> ExecCtx<'a> {
         if !self.check_args(
             format_args!("Method '{method}'"),
             spec,
-            &mut args,
+            args,
             span,
             Some((&call, method)),
         ) {
             return Value::Unresolved;
         }
         match call {
-            Method::Vector(v, op) => self.vector_method(v, op, &args, span),
-            Method::Matrix(m, op) => self.matrix_method(m, op, &args, span),
+            Method::Vector(v, op) => self.vector_method(v, op, args, span),
+            Method::Matrix(m, op) => self.matrix_method(m, op, args, span),
             Method::Struct(fields, op) => self.call_struct_method(fields, op, args, span),
             Method::List(list, op) => self.call_list_method(list, op, args, span),
             Method::Map(map, op) => self.call_hashtable_method(map, op, args, span),
-            Method::String(s, op) => self.call_string_method(&s, op, &args, span),
+            Method::String(s, op) => self.call_string_method(&s, op, args, span),
             Method::File(name, FileMethod::WriteLine) => {
                 let line = args.first().map_or("", text_arg);
                 self.charge(line.len() + 1);
@@ -148,8 +148,8 @@ impl<'a> ExecCtx<'a> {
             Method::SidData(sid) => self
                 .index_arg(&args[0], sid.data.len(), span)
                 .map_or(Value::Unresolved, |i| Value::int(sid.data[i] as i64)),
-            Method::Binary(bin, op) => self.call_binary_method(&bin, op, &args, span),
-            Method::Section(bin, name) => self.call_section(&bin, name, &args, span),
+            Method::Binary(bin, op) => self.call_binary_method(&bin, op, args, span),
+            Method::Section(bin, name) => self.call_section(&bin, name, args, span),
             Method::Picture(pic, op) => {
                 let coord = |i: usize| args[i].as_i64().unwrap_or(0);
                 let (x, y) = (coord(0), coord(1));
@@ -169,7 +169,7 @@ impl<'a> ExecCtx<'a> {
     pub(super) fn eval_builtin_call(
         &mut self,
         name: &str,
-        mut args: Vec<Value>,
+        args: &mut [Value],
         span: &SourceSpan,
     ) -> Value {
         if self.strict_kickass && name == "LoadFile" {
@@ -191,13 +191,7 @@ impl<'a> ExecCtx<'a> {
         if args.iter().any(|a| a.is_unresolved()) {
             return Value::Unresolved;
         }
-        if !self.check_args(
-            format_args!("Function '{name}'"),
-            spec,
-            &mut args,
-            span,
-            None,
-        ) {
+        if !self.check_args(format_args!("Function '{name}'"), spec, args, span, None) {
             return Value::Unresolved;
         }
         let int = |i: usize| args.get(i).and_then(|v| v.as_i64()).unwrap_or(0);
@@ -270,8 +264,8 @@ impl<'a> ExecCtx<'a> {
                 span,
             ),
             Builtin::Format(format) => self.format_integer(format, int(0), int(1)),
-            Builtin::Geometry(op) => self.geometry(op, &args),
-            Builtin::Math(function) => self.eval_math(function, &args, span),
+            Builtin::Geometry(op) => self.geometry(op, args),
+            Builtin::Math(function) => self.eval_math(function, args, span),
         }
     }
 }
